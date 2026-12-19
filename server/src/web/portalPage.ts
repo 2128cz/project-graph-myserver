@@ -79,10 +79,17 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   .auth-submit { width: 100%; padding: 10px; font-size: 14px; margin-top: 4px; }
   .auth-hint { margin-top: 14px; font-size: 12px; color: var(--muted); }
 
-  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid #cbd5e1; background: #f8fafc; margin-right: 4px; color: #334155; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid #cbd5e1; background: #f8fafc; margin-right: 4px; color: #334155; white-space: nowrap; }
   .pill.admin { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
   .pill.ok { background: #dcfce7; border-color: #86efac; color: #166534; }
   .pill.warn { background: #fee2e2; border-color: #fca5a5; color: var(--danger); }
+  .cell-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+  .cell-line { white-space: nowrap; }
+  .cell-muted { color: var(--muted); white-space: nowrap; }
+  .cell-ellipsis { display: block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; }
+  .pill-row .pill { margin-right: 0; }
+  .admin-room-title { font-weight: 650; white-space: nowrap; }
 
   .avatar { width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 12px; font-weight: 600; position: relative; border: 2px solid #fff; box-shadow: 0 0 0 1px #cbd5e1; flex: none; }
   .avatar.sm { width: 24px; height: 24px; font-size: 10px; }
@@ -797,20 +804,28 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         return '<span class="pill ok">' + esc(presence.name || presence.email) + " · " + esc(roleLabel(presence.role)) + "</span>";
       }).join("");
       var requests = (room.editRequests || []).filter(function (request) { return request.status === "pending"; });
-      html += "<tr><td><strong>" + esc(room.title) + '</strong><br /><span class="muted">' + esc(room.description || "") + "</span><br />" +
+      html += '<tr><td><div class="cell-stack">' +
+        '<strong class="admin-room-title">' + esc(room.title) + "</strong>" +
+        (room.description ? '<span class="cell-muted">' + esc(room.description) + "</span>" : "") +
+        '<div class="pill-row">' +
         '<span class="pill">' + (room.listed ? "公开" : "不公开") + "</span>" +
         '<span class="pill">' + (room.inviteRequired ? "需邀请码" : "免邀请码") + "</span>" +
         (room.requiresPassword ? '<span class="pill warn">有密码</span>' : "") +
-        '<span class="pill">' + esc(policyLabel(room.editPolicy)) + "</span></td>" +
-        "<td>" + esc(room.roomCode) + '<br /><span class="muted">邀请码：' + esc(room.inviteCode || "—") + "</span></td>" +
-        "<td>" + esc(room.ownerName || "—") + '<br /><span class="muted">' + esc(room.ownerId || "") + "</span></td>" +
-        '<td>v' + room.version + '<br /><span class="muted">更新：' + formatTime(room.updatedAt) + "</span></td>" +
-        "<td>成员 " + (room.members || []).length + "：<br />" + (membersHtml || '<span class="muted">无</span>') +
-        "<br />在线 " + room.onlineCount + "：<br />" + (presencesHtml || '<span class="muted">无</span>') + "</td>" +
-        "<td>总计 " + formatSize(room.totalBytes) + '<br /><span class="muted">画布 ' + formatSize(room.stageBytes) + " / 附件 " + formatSize(room.attachmentBytes) + "</span></td>" +
-        "<td>" + (requests.length === 0 ? '<span class="muted">无</span>' : requests.map(function (request) {
-          return "<div>" + esc(request.name || request.email) + (request.message ? "：" + esc(request.message) : "") + "</div>";
-        }).join("")) + "</td>" +
+        '<span class="pill">' + esc(policyLabel(room.editPolicy)) + "</span></div></div></td>" +
+        '<td><div class="cell-stack"><span class="cell-line">' + esc(room.roomCode) + '</span><span class="cell-muted">邀请码：' + esc(room.inviteCode || "—") + "</span></div></td>" +
+        '<td><div class="cell-stack"><span class="cell-line">' + esc(room.ownerName || "—") +
+        '</span><span class="cell-muted cell-ellipsis" title="' + esc(room.ownerId || "") + '">' + esc(room.ownerId || "") + "</span></div></td>" +
+        '<td><div class="cell-stack"><span class="cell-line">v' + room.version + '</span><span class="cell-muted">更新：' + formatTime(room.updatedAt) + "</span></div></td>" +
+        '<td><div class="cell-stack">' +
+        '<div class="cell-line">成员 ' + (room.members || []).length + "：</div>" +
+        (membersHtml ? '<div class="pill-row">' + membersHtml + "</div>" : '<span class="cell-muted">无</span>') +
+        '<div class="cell-line">在线 ' + room.onlineCount + "：</div>" +
+        (presencesHtml ? '<div class="pill-row">' + presencesHtml + "</div>" : '<span class="cell-muted">无</span>') +
+        "</div></td>" +
+        '<td><div class="cell-stack"><span class="cell-line">总计 ' + formatSize(room.totalBytes) + '</span><span class="cell-muted">画布 ' + formatSize(room.stageBytes) + " / 附件 " + formatSize(room.attachmentBytes) + "</span></div></td>" +
+        '<td><div class="cell-stack">' + (requests.length === 0 ? '<span class="cell-muted">无</span>' : requests.map(function (request) {
+          return '<div class="cell-line">' + esc(request.name || request.email) + (request.message ? "：" + esc(request.message) : "") + "</div>";
+        }).join("")) + "</div></td>" +
         '<td><button class="small danger" data-action="delete-room" data-room-id="' + esc(room.roomId) + '" data-title="' + esc(room.title) + '">删除画布</button></td></tr>';
     });
     html += "</tbody></table></div></div>";

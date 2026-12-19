@@ -12,9 +12,8 @@ export interface TestServerContext {
   cleanup(): Promise<void>;
 }
 
-export async function startTestServer(overrides: Partial<ServerConfig> = {}): Promise<TestServerContext> {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pg-server-test-"));
-  const config: ServerConfig = {
+export function createTestConfig(dataDir: string, overrides: Partial<ServerConfig> = {}): ServerConfig {
+  return {
     host: "127.0.0.1",
     apiPort: 0,
     collabPort: 0,
@@ -28,6 +27,11 @@ export async function startTestServer(overrides: Partial<ServerConfig> = {}): Pr
     authBaseUrl: "http://localhost:3000",
     ...overrides,
   };
+}
+
+export async function startTestServer(overrides: Partial<ServerConfig> = {}): Promise<TestServerContext> {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pg-server-test-"));
+  const config = createTestConfig(dataDir, overrides);
   const server = await startServer(config);
   return {
     server,
@@ -173,6 +177,10 @@ export class TestWsClient {
 
   send(message: ClientToServerMessage): void {
     this.ws.send(JSON.stringify(message));
+  }
+
+  sendRaw(data: string): void {
+    this.ws.send(data);
   }
 
   next<T extends ServerToClientMessage>(

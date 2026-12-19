@@ -47,10 +47,13 @@ describe("public pages, admin backend and account management", () => {
     expect(anonymous.status).toBe(401);
   });
 
-  it("serves landing page, register page, admin page and public info", async () => {
+  it("serves unified login portal for landing, register and admin pages plus public info", async () => {
     const landing = await fetch(`${ctx.server.apiUrl}/`);
     expect(landing.status).toBe(200);
-    expect(await landing.text()).toContain("Project Graph");
+    const landingHtml = await landing.text();
+    expect(landingHtml).toContain("Project Graph");
+    expect(landingHtml).toContain('id="loginForm"');
+    expect(landingHtml).toContain('id="registerForm"');
 
     const register = await fetch(`${ctx.server.apiUrl}/register`);
     expect(register.status).toBe(200);
@@ -58,7 +61,10 @@ describe("public pages, admin backend and account management", () => {
 
     const adminPage = await fetch(`${ctx.server.apiUrl}/admin`);
     expect(adminPage.status).toBe(200);
-    expect(await adminPage.text()).toContain("/api/admin/stats");
+    const adminHtml = await adminPage.text();
+    expect(adminHtml).toContain("/api/admin/stats");
+    expect(adminHtml).toContain('id="loginForm"');
+    expect(adminHtml).not.toContain("管理后台登录");
 
     const info = await fetch(`${ctx.server.apiUrl}/api/public/info`);
     const infoBody = (await info.json()) as { name: string; authMode: string; downloads: unknown[] };

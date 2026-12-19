@@ -38,12 +38,24 @@ describe("user portal, canvas management and server backups", () => {
     const page = await fetch(`${ctx.server.apiUrl}/`);
     expect(page.status).toBe(200);
     const html = await page.text();
-    expect(html).toContain("登录协作服务器");
+    expect(html).toContain('id="loginForm"');
+    expect(html).toContain('id="registerForm"');
     expect(html).toContain("/api/user/rooms");
     expect(html).toContain("立即备份");
     expect(html).toContain("/downloads/");
     expect(html).toContain("/admin");
     expect(html).toContain("/register");
+  });
+
+  it("serves the same unified auth shell for admin and register routes", async () => {
+    for (const pathname of ["/admin", "/register"]) {
+      const response = await fetch(`${ctx.server.apiUrl}${pathname}`);
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html).toContain('id="loginForm"');
+      expect(html).toContain('id="registerForm"');
+      expect(html).not.toContain("管理后台登录");
+    }
   });
 
   it("requires authentication and ownership for user endpoints", async () => {

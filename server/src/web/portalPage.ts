@@ -3,112 +3,262 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Project Graph 协作服务器</title>
+<title>Project Graph 协作服务</title>
 <style>
+  :root {
+    --bg: #f3f6fb;
+    --panel: #ffffff;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --muted: #64748b;
+    --primary: #2563eb;
+    --primary-dark: #1d4ed8;
+    --danger: #b91c1c;
+    --radius: 14px;
+    --shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
+  }
   * { box-sizing: border-box; }
-  body { font-family: system-ui, sans-serif; margin: 0; color: #0f172a; background: #f8fafc; line-height: 1.5; }
-  header { background: #fff; border-bottom: 1px solid #e2e8f0; padding: 14px 20px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-  header h1 { font-size: 18px; margin: 0; }
-  .muted { color: #64748b; font-size: 13px; }
+  html, body { min-height: 100%; }
+  body { margin: 0; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; color: var(--text); background: var(--bg); line-height: 1.5; }
+  a { color: var(--primary); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); font-size: 13px; }
   .grow { flex: 1; }
-  main { max-width: 1080px; margin: 20px auto; padding: 0 16px 48px; }
-  .tabs { display: flex; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid #e2e8f0; margin-bottom: 18px; }
-  .tabs button, .tabs a { border: 1px solid #cbd5e1; border-bottom: none; background: #fff; padding: 8px 16px; cursor: pointer; border-radius: 8px 8px 0 0; font-size: 14px; color: #334155; text-decoration: none; }
-  .tabs button.active { background: #2563eb; color: #fff; border-color: #2563eb; }
-  .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-bottom: 14px; }
-  .login { max-width: 420px; margin: 24px auto; }
-  .login input { width: 100%; padding: 9px 10px; margin-bottom: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; }
-  .login button { width: 100%; padding: 9px; font-size: 14px; }
-  button { padding: 5px 10px; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; font-size: 12px; margin: 2px; color: #0f172a; }
-  button:hover { background: #f1f5f9; }
-  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-  button.primary:hover { background: #1d4ed8; }
-  button.danger { border-color: #fca5a5; color: #b91c1c; }
+
+  .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 14px; padding: 0 20px; height: 60px; background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-mark { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, #2563eb, #7c3aed); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; letter-spacing: 0.5px; flex: none; }
+  .brand-text { min-width: 0; }
+  .brand-title { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brand-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top-actions { display: flex; align-items: center; gap: 8px; }
+
+  .shell { display: flex; min-height: calc(100vh - 60px); }
+  .sidebar { width: 220px; flex: none; background: var(--panel); border-right: 1px solid var(--border); padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; }
+  .sidebar-section { font-size: 11px; font-weight: 600; color: #94a3b8; letter-spacing: 0.06em; margin: 14px 10px 6px; text-transform: uppercase; }
+  .sidebar-section:first-child { margin-top: 2px; }
+  .nav-item { width: 100%; display: flex; align-items: center; gap: 9px; padding: 9px 12px; border: none; border-radius: 9px; background: transparent; color: #334155; font-size: 14px; cursor: pointer; text-align: left; margin: 0; }
+  .nav-item:hover { background: #f1f5f9; }
+  .nav-item.active { background: #e8f0ff; color: var(--primary-dark); font-weight: 600; }
+  .nav-dot { width: 7px; height: 7px; border-radius: 50%; background: #cbd5e1; flex: none; }
+  .nav-item.active .nav-dot { background: var(--primary); }
+  .sidebar-foot { margin-top: auto; padding: 10px; font-size: 11px; color: #94a3b8; line-height: 1.5; }
+
+  .content { flex: 1; min-width: 0; padding: 22px 24px 48px; }
+  .page-max { max-width: 1120px; margin: 0 auto; }
+  .page-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .page-head h2 { margin: 0; font-size: 20px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); margin-bottom: 14px; }
+  .card h3 { margin: 0 0 12px; font-size: 15px; }
+  .error-box { color: var(--danger); background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 9px 12px; font-size: 13px; margin-bottom: 12px; white-space: pre-wrap; }
+  .flash { color: #166534; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 9px 12px; font-size: 13px; margin-bottom: 12px; }
+  .flash.warn { color: #92400e; background: #fffbeb; border-color: #fde68a; }
+
+  button, .btn { padding: 7px 12px; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; border-radius: 8px; font-size: 13px; color: var(--text); font-family: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+  button:hover, .btn:hover { background: #f8fafc; text-decoration: none; }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  button.primary, .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  button.primary:hover, .btn.primary:hover { background: var(--primary-dark); }
+  button.danger { border-color: #fca5a5; color: var(--danger); }
   button.danger:hover { background: #fef2f2; }
-  .error { color: #b91c1c; font-size: 13px; margin-bottom: 10px; white-space: pre-wrap; }
+  button.small { padding: 4px 9px; font-size: 12px; }
+  .top-user-btn { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 4px 10px 4px 5px; }
+  input, select { padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; font-family: inherit; background: #fff; color: var(--text); }
+  input:focus, select:focus { outline: 2px solid #bfdbfe; border-color: var(--primary); }
+
+  .auth-wrap { min-height: calc(100vh - 130px); display: flex; align-items: center; justify-content: center; }
+  .auth-card { width: 100%; max-width: 430px; background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 26px; box-shadow: 0 18px 50px rgba(15, 23, 42, 0.08); }
+  .auth-card h2 { margin: 0 0 4px; font-size: 20px; }
+  .auth-tabs { display: flex; gap: 6px; background: #f1f5f9; padding: 4px; border-radius: 10px; margin: 16px 0; }
+  .auth-tabs button { flex: 1; border: none; background: transparent; padding: 8px; border-radius: 8px; color: #475569; }
+  .auth-tabs button.active { background: #fff; color: var(--primary-dark); font-weight: 600; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08); }
+  .field { margin-bottom: 11px; }
+  .field label { display: block; font-size: 12px; color: #475569; margin-bottom: 4px; }
+  .field input { width: 100%; }
+  .auth-submit { width: 100%; padding: 10px; font-size: 14px; margin-top: 4px; }
+  .auth-hint { margin-top: 14px; font-size: 12px; color: var(--muted); }
+
   .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid #cbd5e1; background: #f8fafc; margin-right: 4px; color: #334155; }
   .pill.admin { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
-  .hidden { display: none !important; }
-  .room-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 10px; }
-  .room-title { font-size: 16px; font-weight: 600; }
-  .room-meta { color: #64748b; font-size: 12px; margin-top: 4px; }
-  .people-row { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; border-top: 1px dashed #e2e8f0; }
-  .people-label { width: 96px; flex: none; color: #475569; font-size: 13px; padding-top: 4px; }
-  .avatars { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1; }
-  .avatar { width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 12px; font-weight: 600; position: relative; border: 2px solid #fff; box-shadow: 0 0 0 1px #cbd5e1; }
+  .pill.ok { background: #dcfce7; border-color: #86efac; color: #166534; }
+  .pill.warn { background: #fee2e2; border-color: #fca5a5; color: var(--danger); }
+
+  .avatar { width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 12px; font-weight: 600; position: relative; border: 2px solid #fff; box-shadow: 0 0 0 1px #cbd5e1; flex: none; }
+  .avatar.sm { width: 24px; height: 24px; font-size: 10px; }
   .avatar.online::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; background: #22c55e; border: 2px solid #fff; }
   .avatar.more { background: #e2e8f0; color: #334155; box-shadow: none; }
-  .person-name { font-size: 13px; color: #334155; margin-left: 4px; }
-  .backup-box { margin-top: 8px; padding-top: 8px; border-top: 1px solid #e2e8f0; font-size: 13px; }
+
+  .room-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 8px; }
+  .room-title { font-size: 16px; font-weight: 650; }
+  .room-meta { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .people-row { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; border-top: 1px dashed var(--border); }
+  .people-label { width: 100px; flex: none; color: #475569; font-size: 13px; padding-top: 4px; }
+  .avatars { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1; }
+  .person-name { font-size: 13px; color: #334155; margin-left: 2px; }
+  .backup-box { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 13px; }
   .backup-list { margin-top: 6px; }
   .backup-list ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
-  .backup-list li { margin: 4px 0; }
+  .backup-list li { margin: 5px 0; }
   .actions { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px; }
-  .list-item { padding: 8px 0; border-bottom: 1px solid #e2e8f0; }
+  .list-item { padding: 9px 0; border-bottom: 1px solid var(--border); }
   .list-item:last-child { border-bottom: none; }
-  .dl-link { color: #2563eb; font-weight: 600; text-decoration: none; }
-  .login-links { margin-top: 12px; font-size: 13px; }
-  a { color: #2563eb; }
+  .dl-link { color: var(--primary); font-weight: 600; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; vertical-align: top; }
+  th { background: #f8fafc; font-weight: 600; color: #475569; white-space: nowrap; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .stat-card .label { color: var(--muted); font-size: 12px; }
+  .stat-card .value { font-size: 19px; font-weight: 650; margin-top: 4px; }
+
+  .settings-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.32); z-index: 40; }
+  .settings-panel { position: fixed; top: 0; right: -360px; width: 340px; max-width: 92vw; height: 100vh; background: #fff; z-index: 50; box-shadow: -12px 0 40px rgba(15, 23, 42, 0.16); transition: right 0.2s ease; display: flex; flex-direction: column; }
+  .settings-panel.open { right: 0; }
+  .settings-head { display: flex; align-items: center; padding: 16px 18px; border-bottom: 1px solid var(--border); }
+  .settings-head h3 { margin: 0; font-size: 16px; }
+  .settings-body { padding: 16px 18px; overflow-y: auto; flex: 1; }
+  .settings-account { display: flex; align-items: center; gap: 11px; padding-bottom: 14px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+  .settings-account-name { font-weight: 600; font-size: 14px; }
+  .settings-group-title { font-size: 11px; color: #94a3b8; font-weight: 600; margin: 14px 0 6px; letter-spacing: 0.05em; }
+  .settings-item { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 10px 11px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--text); font-size: 14px; margin: 0 0 4px; }
+  .settings-item:hover { background: #f1f5f9; text-decoration: none; }
+  .settings-item.admin-entry { background: #eef4ff; color: var(--primary-dark); font-weight: 600; }
+  .settings-item.admin-entry:hover { background: #e0ecff; }
+  .settings-item.danger { color: var(--danger); }
+
+  @media (max-width: 820px) {
+    .shell { flex-direction: column; }
+    .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); flex-direction: row; flex-wrap: wrap; padding: 8px; gap: 4px; }
+    .sidebar-section, .sidebar-foot { display: none; }
+    .nav-item { width: auto; }
+    .content { padding: 16px 12px 40px; }
+    .topbar { padding: 0 12px; }
+    .brand-sub { display: none; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <div>
-    <h1 id="serverName">Project Graph 协作服务器</h1>
-    <div id="serverInfo" class="muted">加载中...</div>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">PG</span>
+    <div class="brand-text">
+      <div class="brand-title" id="serverName">Project Graph 协作服务器</div>
+      <div class="brand-sub" id="serverInfo">加载中...</div>
+    </div>
   </div>
   <div class="grow"></div>
-  <div id="authBox" class="muted">未登录</div>
+  <div class="top-actions" id="topActions"></div>
 </header>
-<main>
-  <nav class="tabs">
-    <button data-tab="mine" class="active">我的画布</button>
-    <button data-tab="downloads">客户端下载</button>
-    <button data-tab="public">公开画布</button>
-    <a href="/admin" id="adminLink" class="hidden">管理后台</a>
-    <a href="/register" id="registerLink">注册账号</a>
-  </nav>
-  <div id="errorBox" class="error"></div>
 
-  <section id="tab-mine">
-    <div id="loginView" class="card login">
-      <h2 style="margin-top:0;font-size:18px">登录协作服务器</h2>
-      <p class="muted">登录后可管理自己上传的画布、查看成员与在线情况，并进行服务器备份。</p>
-      <input id="loginEmail" type="email" placeholder="邮箱" autocomplete="username" />
-      <input id="loginPassword" type="password" placeholder="密码" autocomplete="current-password" />
-      <button id="loginBtn" class="primary">登录</button>
-      <div id="loginError" class="error" style="margin-top:10px"></div>
-      <div class="login-links"><a href="/register">没有账号？去注册</a> · <span class="muted">管理员可在登录后进入管理后台</span></div>
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-section" id="portalNavTitle">工作台</div>
+    <button class="nav-item active" data-portal-tab="mine"><span class="nav-dot"></span>我的画布</button>
+    <button class="nav-item" data-portal-tab="downloads"><span class="nav-dot"></span>客户端下载</button>
+    <button class="nav-item" data-portal-tab="public"><span class="nav-dot"></span>公开画布</button>
+    <div id="adminNav" class="hidden">
+      <div class="sidebar-section">管理后台</div>
+      <button class="nav-item" data-admin-tab="overview"><span class="nav-dot"></span>概览</button>
+      <button class="nav-item" data-admin-tab="rooms"><span class="nav-dot"></span>画布</button>
+      <button class="nav-item" data-admin-tab="users"><span class="nav-dot"></span>用户</button>
+      <button class="nav-item" data-admin-tab="releases"><span class="nav-dot"></span>客户端下载</button>
     </div>
-    <div id="mineView" class="hidden">
-      <div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <strong>我上传的画布</strong>
-        <span id="mineSummary" class="muted"></span>
-        <div class="grow"></div>
-        <button id="refreshBtn">刷新</button>
-      </div>
-      <div id="roomList"></div>
-    </div>
-  </section>
+    <div class="sidebar-foot" id="sidebarFoot">Project Graph 协作服务</div>
+  </aside>
 
-  <section id="tab-downloads" class="hidden">
-    <div class="card">
-      <h2 style="margin-top:0;font-size:16px">客户端下载</h2>
-      <div id="downloads" class="muted">加载中...</div>
-    </div>
-  </section>
+  <main class="content">
+    <div class="page-max">
+      <div id="flashBox" class="flash hidden"></div>
+      <div id="errorBox" class="error-box hidden"></div>
 
-  <section id="tab-public" class="hidden">
-    <div class="card">
-      <h2 style="margin-top:0;font-size:16px">公开画布</h2>
-      <div id="rooms" class="muted">加载中...</div>
+      <section id="authView" class="auth-wrap hidden">
+        <div class="auth-card">
+          <h2 id="authTitle">登录 Project Graph 协作服务器</h2>
+          <div class="muted" id="authSubtitle">使用同一账号登录；管理员将在设置中看到管理后台入口。</div>
+          <div class="auth-tabs">
+            <button id="authTabLogin" class="active">登录</button>
+            <button id="authTabRegister">注册账号</button>
+          </div>
+          <form id="loginForm">
+            <div class="field"><label for="loginEmail">邮箱</label><input id="loginEmail" type="email" autocomplete="username" required placeholder="name@example.com" /></div>
+            <div class="field"><label for="loginPassword">密码</label><input id="loginPassword" type="password" autocomplete="current-password" required placeholder="请输入密码" /></div>
+            <button type="submit" class="primary auth-submit" id="loginBtn">登录</button>
+          </form>
+          <form id="registerForm" class="hidden">
+            <div class="field"><label for="registerName">昵称</label><input id="registerName" type="text" maxlength="64" required placeholder="显示名称" /></div>
+            <div class="field"><label for="registerEmail">邮箱</label><input id="registerEmail" type="email" autocomplete="username" required placeholder="name@example.com" /></div>
+            <div class="field"><label for="registerPassword">密码（至少 8 位）</label><input id="registerPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required placeholder="设置密码" /></div>
+            <button type="submit" class="primary auth-submit" id="registerBtn">注册并登录</button>
+          </form>
+          <div id="authError" class="error-box hidden" style="margin-top:12px;margin-bottom:0"></div>
+          <div class="auth-hint" id="authHint">首个在本服务器注册的本地账号将自动成为管理员；普通用户与管理员共用此登录入口。</div>
+        </div>
+      </section>
+
+      <section id="portalView" class="hidden">
+        <div id="portalMine">
+          <div class="page-head">
+            <h2>我的画布</h2>
+            <span class="muted" id="mineSummary"></span>
+            <div class="grow"></div>
+            <button id="refreshBtn">刷新</button>
+          </div>
+          <div id="roomList"></div>
+        </div>
+        <div id="portalDownloads" class="hidden">
+          <div class="page-head"><h2>客户端下载</h2></div>
+          <div class="card"><div id="downloads" class="muted">加载中...</div></div>
+        </div>
+        <div id="portalPublic" class="hidden">
+          <div class="page-head"><h2>公开画布</h2></div>
+          <div class="card"><div id="rooms" class="muted">加载中...</div></div>
+        </div>
+      </section>
+
+      <section id="adminView" class="hidden">
+        <div class="page-head">
+          <h2>管理后台</h2>
+          <span class="muted" id="whoami"></span>
+          <div class="grow"></div>
+          <button id="adminRefreshBtn">刷新</button>
+        </div>
+        <div id="adminError" class="error-box hidden"></div>
+        <div id="adminContent"></div>
+      </section>
     </div>
-  </section>
-</main>
+  </main>
+</div>
+
+<div id="settingsOverlay" class="settings-overlay hidden"></div>
+<aside id="settingsPanel" class="settings-panel" aria-hidden="true">
+  <div class="settings-head">
+    <h3>设置</h3>
+    <div class="grow"></div>
+    <button id="settingsCloseBtn" class="small">关闭</button>
+  </div>
+  <div class="settings-body" id="settingsBody"></div>
+</aside>
+
 <script>
 (function () {
   var TOKEN_KEY = "pg_user_token";
-  var state = { me: null, meta: null, isAdmin: false, rooms: [], tab: "mine" };
+  var initialRoute = location.pathname === "/admin" ? "admin" : location.pathname === "/register" ? "register" : "portal";
+  var state = {
+    me: null,
+    meta: null,
+    isAdmin: false,
+    serverName: "Project Graph 协作服务器",
+    serverInfo: null,
+    view: "auth",
+    authMode: initialRoute === "register" ? "register" : "login",
+    portalTab: "mine",
+    rooms: [],
+    publicRooms: [],
+    admin: { stats: null, rooms: [], users: [], releases: [], tab: "overview", loaded: false }
+  };
 
   function esc(value) {
     return String(value == null ? "" : value)
@@ -127,11 +277,25 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     try { return new Date(ms).toLocaleString(); } catch (e) { return String(ms); }
   }
   function token() { return localStorage.getItem(TOKEN_KEY) || ""; }
-  function showError(message) {
-    document.getElementById("errorBox").textContent = message ? "操作失败：" + message : "";
-  }
   function setText(id, text) {
-    document.getElementById(id).textContent = text;
+    var el = document.getElementById(id);
+    if (el) el.textContent = text;
+  }
+  function setBox(id, message) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = message || "";
+    el.classList.toggle("hidden", !message);
+  }
+  function showError(message) { setBox("errorBox", message ? "操作失败：" + message : ""); }
+  function showAdminError(message) { setBox("adminError", message ? "操作失败：" + message : ""); }
+  function showAuthError(message) { setBox("authError", message || ""); }
+  function flash(message, warn) {
+    var el = document.getElementById("flashBox");
+    if (!el) return;
+    el.textContent = message || "";
+    el.className = "flash" + (warn ? " warn" : "") + (message ? "" : " hidden");
+    if (message) setTimeout(function () { if (el.textContent === message) el.classList.add("hidden"); }, 6000);
   }
 
   async function api(path, options) {
@@ -152,7 +316,6 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     }
     return body;
   }
-
   function avatarColor(value) {
     var hash = 0;
     var text = String(value || "?");
@@ -163,34 +326,34 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     var label = String(name || email || "?").trim();
     return label ? label.charAt(0).toUpperCase() : "?";
   }
-  function avatarHtml(person, online) {
-    var label = person.name || person.email || "未知成员";
-    var role = person.role ? " · " + roleLabel(person.role) : "";
-    var color = online && person.color ? person.color : avatarColor(label);
-    return '<span class="avatar' + (online ? " online" : "") + '" style="background:' + esc(color) + '" title="' +
-      esc(label + role + (online ? " · 在线" : "")) + '">' + esc(initial(person.name, person.email)) + "</span>";
-  }
-  function avatarsHtml(people, online, max) {
-    if (!people || people.length === 0) return '<span class="muted">无</span>';
-    var html = "";
-    var shown = people.slice(0, max);
-    shown.forEach(function (person) { html += avatarHtml(person, online); });
-    if (people.length > max) {
-      var rest = people.slice(max).map(function (person) { return person.name || person.email || "未知成员"; }).join("、");
-      html += '<span class="avatar more" title="' + esc(rest) + '">+' + (people.length - max) + "</span>";
-    }
-    return html;
-  }
   function roleLabel(role) {
     if (role === "owner") return "房主";
     if (role === "editor") return "可编辑";
     if (role === "viewer") return "只读";
+    if (role === "admin") return "管理员";
     return String(role || "");
   }
   function policyLabel(policy) {
     if (policy === "open") return "所有人可编辑";
     if (policy === "request") return "需申请编辑";
     return "仅邀请编辑";
+  }
+  function avatarHtml(person, online, small) {
+    var label = person.name || person.email || "未知成员";
+    var role = person.role ? " · " + roleLabel(person.role) : "";
+    var color = online && person.color ? person.color : avatarColor(label);
+    return '<span class="avatar' + (online ? " online" : "") + (small ? " sm" : "") + '" style="background:' + esc(color) + '" title="' +
+      esc(label + role + (online ? " · 在线" : "")) + '">' + esc(initial(person.name, person.email)) + "</span>";
+  }
+  function avatarsHtml(people, online, max) {
+    if (!people || people.length === 0) return '<span class="muted">无</span>';
+    var html = "";
+    people.slice(0, max).forEach(function (person) { html += avatarHtml(person, online, false); });
+    if (people.length > max) {
+      var rest = people.slice(max).map(function (person) { return person.name || person.email || "未知成员"; }).join("、");
+      html += '<span class="avatar more" title="' + esc(rest) + '">+' + (people.length - max) + "</span>";
+    }
+    return html;
   }
   function dedupeByUser(list) {
     var seen = {};
@@ -203,55 +366,35 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     return result;
   }
 
-  function showLoginView(message) {
-    document.getElementById("loginView").classList.remove("hidden");
-    document.getElementById("mineView").classList.add("hidden");
-    document.getElementById("loginError").textContent = message || "";
-    setText("authBox", "未登录");
-    document.getElementById("adminLink").classList.add("hidden");
-  }
-  function showMineView() {
-    document.getElementById("loginView").classList.add("hidden");
-    document.getElementById("mineView").classList.remove("hidden");
-    var meta = state.meta || {};
-    var user = state.me || {};
-    var label = (meta.name || user.name || user.email || "") + (state.isAdmin ? " · 管理员" : " · 普通用户");
-    var authBox = document.getElementById("authBox");
-    authBox.innerHTML = esc(label) + ' <button id="logoutBtn">退出</button>';
-    document.getElementById("adminLink").classList.toggle("hidden", !state.isAdmin);
-  }
-
   function renderPublicInfo(info) {
-    setText("serverName", info.name || "Project Graph 协作服务器");
-    document.title = info.name || "Project Graph 协作服务器";
+    state.serverInfo = info;
+    state.serverName = info.name || "Project Graph 协作服务器";
+    setText("serverName", state.serverName);
+    document.title = state.serverName;
     setText("serverInfo", "认证模式：" + info.authMode + " · " + (info.registrationOpen ? "开放注册" : "仅官方账号登录"));
     var box = document.getElementById("downloads");
     if (!info.downloads || info.downloads.length === 0) {
       box.textContent = "暂无可下载文件（管理员可在管理后台上传）。";
       return;
     }
-    var html = "";
-    info.downloads.forEach(function (file) {
-      html += '<div class="list-item"><a class="dl-link" href="/downloads/' + encodeURIComponent(file.name) + '">' +
+    box.innerHTML = info.downloads.map(function (file) {
+      return '<div class="list-item"><a class="dl-link" href="/downloads/' + encodeURIComponent(file.name) + '">' +
         esc(file.name) + '</a><span class="muted" style="margin-left:8px">' + formatSize(file.size) + " · " +
         formatTime(file.updatedAt) + "</span></div>";
-    });
-    box.innerHTML = html;
+    }).join("");
   }
   function renderPublicRooms(list) {
+    state.publicRooms = list || [];
     var box = document.getElementById("rooms");
     if (!list || list.length === 0) { box.textContent = "暂无公开画布。"; return; }
-    var html = "";
-    list.forEach(function (room) {
-      html += '<div class="list-item"><strong>' + esc(room.title) + '</strong> ' +
+    box.innerHTML = list.map(function (room) {
+      return '<div class="list-item"><strong>' + esc(room.title) + '</strong> ' +
         '<span class="pill">房间号：' + esc(room.roomCode) + "</span>" +
         '<div class="muted">房主：' + esc(room.ownerName || "—") + " · 在线 " + (room.onlineCount || 0) +
         " · 成员 " + (room.memberCount || 0) + " · " + (room.requiresPassword ? "需要密码" : "无需密码") +
         " · 更新于 " + formatTime(room.updatedAt) + "</div></div>";
-    });
-    box.innerHTML = html;
+    }).join("");
   }
-
   async function loadPublic() {
     try {
       var info = await fetch("/api/public/info").then(function (r) { return r.json(); });
@@ -266,7 +409,6 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       document.getElementById("rooms").textContent = "加载失败：" + String(error);
     }
   }
-
   function renderRooms() {
     var box = document.getElementById("roomList");
     var rooms = state.rooms || [];
@@ -276,8 +418,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       box.innerHTML = '<div class="card muted">你还没有上传的画布。可在 Project Graph 桌面端协作面板中创建房间，创建后会出现在这里。</div>';
       return;
     }
-    var html = "";
-    rooms.forEach(function (room) {
+    box.innerHTML = rooms.map(function (room) {
       var members = room.members || [];
       var owner = members.find(function (m) { return m.role === "owner"; }) || { name: room.ownerName || "房主", role: "owner" };
       var online = dedupeByUser(room.presences || []);
@@ -286,7 +427,12 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       var others = members.filter(function (m) { return m.role !== "owner" && !onlineIds[m.userId]; });
       var backups = room.backups || [];
       var latest = backups[0];
-      html += '<div class="card">' +
+      var backupHistory = backups.length > 0 ? '<details class="backup-list"><summary>查看备份记录</summary><ul>' + backups.map(function (backup) {
+        return '<li>v' + backup.version + " · " + formatTime(backup.createdAt) + " · " + formatSize(backup.size) + " " +
+          '<button class="small" data-action="download-backup" data-room-id="' + esc(room.roomId) + '" data-backup-id="' + esc(backup.backupId) + '">下载</button>' +
+          '<button class="small danger" data-action="delete-backup" data-room-id="' + esc(room.roomId) + '" data-backup-id="' + esc(backup.backupId) + '">删除</button></li>';
+      }).join("") + "</ul></details>" : "";
+      return '<div class="card">' +
         '<div class="room-head"><div>' +
         '<div class="room-title">' + esc(room.title) + "</div>" +
         '<div class="room-meta">房间号：' + esc(room.roomCode) + " · v" + room.version + " · 体积 " + formatSize(room.totalBytes) +
@@ -300,7 +446,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         '<div class="muted" style="text-align:right;margin-top:4px">更新日期：' + formatTime(room.updatedAt) + "</div>" +
         "</div></div>" +
         '<div class="people-row"><div class="people-label">所属人员</div><div class="avatars">' +
-        avatarHtml(owner, onlineIds[owner.userId] === true) +
+        avatarHtml(owner, onlineIds[owner.userId] === true, false) +
         '<span class="person-name">' + esc(owner.name || owner.email || "房主") + "（房主）</span></div></div>" +
         '<div class="people-row"><div class="people-label">在线人员（' + online.length + '）</div><div class="avatars">' +
         avatarsHtml(online, true, 8) + "</div></div>" +
@@ -308,37 +454,27 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         avatarsHtml(others, false, 6) + "</div></div>" +
         '<div class="backup-box"><strong>服务器备份</strong>：' +
         (latest ? "最近备份 " + formatTime(latest.createdAt) + "（v" + latest.version + "，共 " + backups.length + " 份）" : "暂无备份") +
-        (backups.length > 0 ? '<details class="backup-list"><summary>查看备份记录</summary><ul>' + backups.map(function (backup) {
-          return '<li>v' + backup.version + " · " + formatTime(backup.createdAt) + " · " + formatSize(backup.size) + " " +
-            '<button data-action="download-backup" data-room-id="' + esc(room.roomId) + '" data-backup-id="' + esc(backup.backupId) + '">下载</button>' +
-            '<button class="danger" data-action="delete-backup" data-room-id="' + esc(room.roomId) + '" data-backup-id="' + esc(backup.backupId) + '">删除</button></li>';
-        }).join("") + "</ul></details>" : "") +
-        "</div>" +
+        backupHistory + "</div>" +
         '<div class="actions">' +
-        '<button class="primary" data-action="backup" data-room-id="' + esc(room.roomId) + '">立即备份</button>' +
-        (latest ? '<button data-action="download-backup" data-room-id="' + esc(room.roomId) + '" data-backup-id="' + esc(latest.backupId) + '">下载最近备份</button>' : "") +
-        '<button data-action="rename" data-room-id="' + esc(room.roomId) + '" data-title="' + esc(room.title) + '">改名</button>' +
-        '<button data-action="toggle-listed" data-room-id="' + esc(room.roomId) + '" data-listed="' + (room.listed ? "1" : "0") + '">' + (room.listed ? "设为不公开" : "设为公开") + "</button>" +
-        '<button class="danger" data-action="delete-room" data-room-id="' + esc(room.roomId) + '" data-title="' + esc(room.title) + '">删除画布</button>' +
+        '<button class="primary small" data-action="backup" data-room-id="' + esc(room.roomId) + '">立即备份</button>' +
+        (latest ? '<button class="small" data-action="download-backup" data-room-id="' + esc(room.roomId) + '" data-backup-id="' + esc(latest.backupId) + '">下载最近备份</button>' : "") +
+        '<button class="small" data-action="rename" data-room-id="' + esc(room.roomId) + '" data-title="' + esc(room.title) + '">改名</button>' +
+        '<button class="small" data-action="toggle-listed" data-room-id="' + esc(room.roomId) + '" data-listed="' + (room.listed ? "1" : "0") + '">' + (room.listed ? "设为不公开" : "设为公开") + "</button>" +
+        '<button class="small danger" data-action="delete-room" data-room-id="' + esc(room.roomId) + '" data-title="' + esc(room.title) + '">删除画布</button>' +
         "</div></div>";
-    });
-    box.innerHTML = html;
+    }).join("");
   }
-
   async function refreshUser() {
-    showError("");
     var me = await api("/api/user/me");
     state.me = me.user;
     state.meta = me.meta;
     state.isAdmin = Boolean(me.isAdmin);
     var data = await api("/api/user/rooms");
     state.rooms = data.rooms || [];
-    showMineView();
     renderRooms();
   }
-
   async function refreshRoomsSilently() {
-    if (!token() || !state.me || state.tab !== "mine") return;
+    if (!token() || !state.me || state.view !== "portal" || state.portalTab !== "mine") return;
     try {
       var data = await api("/api/user/rooms");
       state.rooms = data.rooms || [];
@@ -347,23 +483,10 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       if (error.status === 401) {
         localStorage.removeItem(TOKEN_KEY);
         state.me = null;
-        showLoginView("登录已过期，请重新登录");
+        showAuth("login");
       }
     }
   }
-
-  function logout() {
-    localStorage.removeItem(TOKEN_KEY);
-    state.me = null;
-    state.meta = null;
-    state.isAdmin = false;
-    state.rooms = [];
-    document.getElementById("loginEmail").value = "";
-    document.getElementById("loginPassword").value = "";
-    showLoginView("");
-    showError("");
-  }
-
   async function downloadBackup(roomId, backupId) {
     var response = await fetch("/api/user/rooms/" + encodeURIComponent(roomId) + "/backups/" + encodeURIComponent(backupId), {
       headers: { Authorization: "Bearer " + token() }
@@ -383,55 +506,456 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     link.remove();
     setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
   }
-
-  function switchTab(tab) {
-    state.tab = tab;
-    ["mine", "downloads", "public"].forEach(function (name) {
-      document.getElementById("tab-" + name).classList.toggle("hidden", name !== tab);
+  function updateSidebar() {
+    var isAuth = state.view === "auth";
+    var isAdminView = state.view === "admin";
+    document.getElementById("sidebar").classList.toggle("hidden", isAuth);
+    document.getElementById("portalNavTitle").classList.toggle("hidden", isAdminView);
+    document.querySelectorAll("[data-portal-tab]").forEach(function (button) {
+      button.classList.toggle("hidden", isAdminView);
+      button.classList.toggle("active", button.getAttribute("data-portal-tab") === state.portalTab);
     });
-    document.querySelectorAll(".tabs button").forEach(function (button) {
-      button.classList.toggle("active", button.getAttribute("data-tab") === tab);
+    document.getElementById("adminNav").classList.toggle("hidden", !isAdminView);
+    document.querySelectorAll("[data-admin-tab]").forEach(function (button) {
+      button.classList.toggle("active", button.getAttribute("data-admin-tab") === state.admin.tab);
     });
   }
-
-  document.querySelectorAll(".tabs button").forEach(function (button) {
-    button.addEventListener("click", function () { switchTab(button.getAttribute("data-tab")); });
-  });
-
-  document.getElementById("loginBtn").addEventListener("click", async function () {
+  function setView(view) {
+    state.view = view;
+    document.getElementById("authView").classList.toggle("hidden", view !== "auth");
+    document.getElementById("portalView").classList.toggle("hidden", view !== "portal");
+    document.getElementById("adminView").classList.toggle("hidden", view !== "admin");
+    updateSidebar();
+  }
+  function renderTopActions() {
+    var box = document.getElementById("topActions");
+    if (state.me) {
+      var meta = state.meta || {};
+      var name = meta.name || state.me.name || state.me.email || "账号";
+      box.innerHTML = '<button class="top-user-btn" id="topSettingsBtn" type="button">' +
+        avatarHtml({ name: name, email: meta.email || state.me.email }, false, true) +
+        '<span class="muted">' + esc(name) + '</span><span>设置</span></button>';
+    } else {
+      box.innerHTML = '<button id="topLoginBtn" type="button">登录</button><button id="topRegisterBtn" class="primary" type="button">注册</button>';
+    }
+  }
+  function setAuthMode(mode) {
+    state.authMode = mode === "register" ? "register" : "login";
+    document.getElementById("loginForm").classList.toggle("hidden", state.authMode !== "login");
+    document.getElementById("registerForm").classList.toggle("hidden", state.authMode !== "register");
+    document.getElementById("authTabLogin").classList.toggle("active", state.authMode === "login");
+    document.getElementById("authTabRegister").classList.toggle("active", state.authMode === "register");
+    showAuthError("");
+  }
+  function showAuth(mode) {
+    closeSettings();
+    setView("auth");
+    renderTopActions();
+    setAuthMode(mode || "login");
+  }
+  function switchPortalTab(tab) {
+    state.portalTab = tab;
+    document.getElementById("portalMine").classList.toggle("hidden", tab !== "mine");
+    document.getElementById("portalDownloads").classList.toggle("hidden", tab !== "downloads");
+    document.getElementById("portalPublic").classList.toggle("hidden", tab !== "public");
+    updateSidebar();
+  }
+  function showPortal() {
+    closeSettings();
+    setView("portal");
+    renderTopActions();
+    switchPortalTab(state.portalTab);
+  }
+  function showAdminView() {
+    closeSettings();
+    setView("admin");
+    renderTopActions();
+    updateSidebar();
+    renderAdmin();
+  }
+  function renderSettingsBody() {
+    var meta = state.meta || {};
+    var name = meta.name || (state.me && (state.me.name || state.me.email)) || "账号";
+    var email = meta.email || (state.me && state.me.email) || "";
+    var html = '<div class="settings-account">' + avatarHtml({ name: name, email: email }, false, false) +
+      '<div><div class="settings-account-name">' + esc(name) + '</div><div class="muted">' + esc(email) + "</div>" +
+      '<div style="margin-top:4px">' + (state.isAdmin ? '<span class="pill admin">管理员</span>' : '<span class="pill">普通用户</span>') + "</div></div></div>";
+    html += '<div class="settings-group-title">页面</div>';
+    html += '<a class="settings-item" href="/">我的画布 <span>→</span></a>';
+    if (state.isAdmin) {
+      html += '<a class="settings-item admin-entry" href="/admin">管理后台 <span>→</span></a>';
+    }
+    html += '<div class="settings-group-title">服务器</div>';
+    html += '<div class="muted" style="padding:4px 10px 10px">' + esc(state.serverName) + "</div>";
+    html += '<div class="settings-group-title">账户</div>';
+    html += '<button class="settings-item danger" id="settingsLogoutBtn" type="button">退出登录</button>';
+    document.getElementById("settingsBody").innerHTML = html;
+  }
+  function openSettings() {
+    renderSettingsBody();
+    document.getElementById("settingsOverlay").classList.remove("hidden");
+    var panel = document.getElementById("settingsPanel");
+    panel.classList.add("open");
+    panel.setAttribute("aria-hidden", "false");
+  }
+  function closeSettings() {
+    document.getElementById("settingsOverlay").classList.add("hidden");
+    var panel = document.getElementById("settingsPanel");
+    if (panel) {
+      panel.classList.remove("open");
+      panel.setAttribute("aria-hidden", "true");
+    }
+    var body = document.getElementById("settingsBody");
+    if (body) body.innerHTML = "";
+  }
+  async function requestSignIn(email, password) {
+    var response = await fetch("/api/auth/sign-in/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email, password: password })
+    });
+    var text = await response.text();
+    var body = null;
+    try { body = JSON.parse(text); } catch (e) { body = null; }
+    var nextToken = (body && body.token) || response.headers.get("set-auth-token") || "";
+    if (!response.ok || !nextToken) {
+      throw new Error(body && body.message ? body.message : (text || ("HTTP " + response.status)));
+    }
+    return nextToken;
+  }
+  function enterAfterAuth() {
+    if (initialRoute === "admin") {
+      if (state.isAdmin) {
+        initialRoute = "admin";
+        showAdminView();
+        loadAdminAll();
+        return;
+      }
+      initialRoute = "portal";
+      if (location.pathname === "/admin") history.replaceState(null, "", "/");
+      showPortal();
+      flash("当前账号没有管理员权限，已进入我的画布。", true);
+      return;
+    }
+    if (location.pathname === "/register") history.replaceState(null, "", "/");
+    initialRoute = "portal";
+    showPortal();
+  }
+  async function handleLoginSubmit(event) {
+    event.preventDefault();
     var email = document.getElementById("loginEmail").value.trim();
     var password = document.getElementById("loginPassword").value;
-    document.getElementById("loginError").textContent = "";
-    if (!email || !password) { document.getElementById("loginError").textContent = "请输入邮箱和密码"; return; }
+    showAuthError("");
+    if (!email || !password) { showAuthError("请输入邮箱和密码"); return; }
+    var button = document.getElementById("loginBtn");
+    button.disabled = true;
+    button.textContent = "登录中...";
     try {
-      var response = await fetch("/api/auth/sign-in/email", {
+      var nextToken = await requestSignIn(email, password);
+      localStorage.setItem(TOKEN_KEY, nextToken);
+      await refreshUser();
+      document.getElementById("loginPassword").value = "";
+      enterAfterAuth();
+    } catch (error) {
+      showAuthError("登录失败：" + (error.message || String(error)));
+    } finally {
+      button.disabled = false;
+      button.textContent = "登录";
+    }
+  }
+  async function handleRegisterSubmit(event) {
+    event.preventDefault();
+    var name = document.getElementById("registerName").value.trim();
+    var email = document.getElementById("registerEmail").value.trim();
+    var password = document.getElementById("registerPassword").value;
+    showAuthError("");
+    if (!name || !email || !password) { showAuthError("请填写昵称、邮箱和密码"); return; }
+    if (password.length < 8) { showAuthError("密码至少需要 8 位"); return; }
+    var button = document.getElementById("registerBtn");
+    button.disabled = true;
+    button.textContent = "注册中...";
+    try {
+      var response = await fetch("/api/auth/sign-up/email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email, password: password })
+        body: JSON.stringify({ name: name, email: email, password: password })
       });
       var text = await response.text();
       var body = null;
       try { body = JSON.parse(text); } catch (e) { body = null; }
-      var nextToken = (body && body.token) || response.headers.get("set-auth-token") || "";
-      if (!response.ok || !nextToken) {
+      if (!response.ok) {
         throw new Error(body && body.message ? body.message : (text || ("HTTP " + response.status)));
       }
+      var nextToken = await requestSignIn(email, password);
       localStorage.setItem(TOKEN_KEY, nextToken);
       await refreshUser();
+      document.getElementById("registerPassword").value = "";
+      enterAfterAuth();
+      flash("注册成功，已自动登录。");
     } catch (error) {
-      document.getElementById("loginError").textContent = "登录失败：" + (error.message || String(error));
+      showAuthError("注册失败：" + (error.message || String(error)));
+    } finally {
+      button.disabled = false;
+      button.textContent = "注册并登录";
+    }
+  }
+  function logout() {
+    localStorage.removeItem(TOKEN_KEY);
+    state.me = null;
+    state.meta = null;
+    state.isAdmin = false;
+    state.rooms = [];
+    state.admin = { stats: null, rooms: [], users: [], releases: [], tab: "overview", loaded: false };
+    closeSettings();
+    showAuth("login");
+    flash("已退出登录。");
+  }
+  async function loadAdminAll() {
+    if (!state.isAdmin) return;
+    showAdminError("");
+    try {
+      var results = await Promise.all([
+        api("/api/admin/stats"),
+        api("/api/admin/rooms"),
+        api("/api/admin/users"),
+        api("/api/admin/releases")
+      ]);
+      state.admin.stats = results[0];
+      state.admin.rooms = results[1].rooms || [];
+      state.admin.users = results[2].users || [];
+      state.admin.releases = results[3].releases || [];
+      state.admin.loaded = true;
+      renderAdmin();
+    } catch (error) {
+      if (error.status === 401) {
+        localStorage.removeItem(TOKEN_KEY);
+        state.me = null;
+        showAuth("login");
+        flash("登录已过期，请重新登录。", true);
+        return;
+      }
+      if (error.status === 403) {
+        state.isAdmin = false;
+        if (location.pathname === "/admin") history.replaceState(null, "", "/");
+        showPortal();
+        flash("当前账号没有管理员权限，已进入我的画布。", true);
+        return;
+      }
+      showAdminError(error.message || String(error));
+    }
+  }
+  function renderAdminOverview() {
+    var s = state.admin.stats && state.admin.stats.server ? state.admin.stats.server : {};
+    function card(label, value) {
+      return '<div class="stat-card"><div class="label">' + esc(label) + '</div><div class="value">' + esc(value) + "</div></div>";
+    }
+    var html = '<div class="grid">' +
+      card("在线连接", s.connections != null ? s.connections : 0) +
+      card("协作操作 / 秒", s.opsPerSec != null ? s.opsPerSec : 0) +
+      card("上行流量 / 秒", formatSize(s.bytesInPerSec || 0)) +
+      card("下行流量 / 秒", formatSize(s.bytesOutPerSec || 0)) +
+      card("累计上行", formatSize(s.bytesInTotal || 0)) +
+      card("累计下行", formatSize(s.bytesOutTotal || 0)) +
+      card("累计操作数", s.opsTotal != null ? s.opsTotal : 0) +
+      card("运行时长", Math.floor((s.uptimeSec || 0) / 60) + " 分钟") +
+      card("画布总数", s.roomCount != null ? s.roomCount : 0) +
+      card("正在同步画布", s.onlineRooms != null ? s.onlineRooms : 0) +
+      card("注册用户", s.userCount != null ? s.userCount : 0) +
+      card("托管总占用", formatSize(s.totalRoomBytes || 0)) +
+      card("安装包占用", formatSize(s.totalReleaseBytes || 0)) +
+      card("总存储", formatSize(s.totalStorageBytes || 0)) +
+      "</div>";
+    var activeRooms = (state.admin.stats && state.admin.stats.rooms ? state.admin.stats.rooms : []).filter(function (room) { return room.onlineCount > 0; });
+    html += '<div class="card"><h3>正在同步的画布</h3>';
+    if (activeRooms.length === 0) {
+      html += '<p class="muted">当前没有在线协作的画布。</p>';
+    } else {
+      html += '<div class="table-wrap"><table><thead><tr><th>画布</th><th>房间号</th><th>房主</th><th>在线成员</th><th>版本</th><th>体积</th><th>更新时间</th></tr></thead><tbody>';
+      activeRooms.forEach(function (room) {
+        html += "<tr><td>" + esc(room.title) + "</td><td>" + esc(room.roomCode) + "</td><td>" + esc(room.ownerName || "—") +
+          "</td><td>" + room.onlineCount + "</td><td>v" + room.version + "</td><td>" + formatSize(room.totalBytes) +
+          "</td><td>" + formatTime(room.updatedAt) + "</td></tr>";
+      });
+      html += "</tbody></table></div>";
+    }
+    html += '</div><div class="card"><h3>流量说明</h3><p class="muted" style="margin:0">上行/下行统计包含 WebSocket 同步消息与 HTTP API 传输字节（含附件上传/下载），按最近 10 秒滑动平均计算每秒速率。</p></div>';
+    document.getElementById("adminContent").innerHTML = html;
+  }
+  function renderAdminRooms() {
+    var rooms = state.admin.stats && state.admin.stats.rooms ? state.admin.stats.rooms : state.admin.rooms;
+    var html = '<div class="card"><div class="table-wrap"><table><thead><tr><th>画布</th><th>房间号 / 邀请码</th><th>房主</th><th>状态</th><th>成员 / 在线</th><th>体积</th><th>编辑申请</th><th>操作</th></tr></thead><tbody>';
+    if (rooms.length === 0) html += '<tr><td colspan="8" class="muted">暂无画布</td></tr>';
+    rooms.forEach(function (room) {
+      var membersHtml = (room.members || []).map(function (member) {
+        return '<span class="pill">' + esc(member.name || member.email) + " · " + esc(roleLabel(member.role)) + "</span>";
+      }).join("");
+      var presencesHtml = (room.presences || []).map(function (presence) {
+        return '<span class="pill ok">' + esc(presence.name || presence.email) + " · " + esc(roleLabel(presence.role)) + "</span>";
+      }).join("");
+      var requests = (room.editRequests || []).filter(function (request) { return request.status === "pending"; });
+      html += "<tr><td><strong>" + esc(room.title) + '</strong><br /><span class="muted">' + esc(room.description || "") + "</span><br />" +
+        '<span class="pill">' + (room.listed ? "公开" : "不公开") + "</span>" +
+        '<span class="pill">' + (room.inviteRequired ? "需邀请码" : "免邀请码") + "</span>" +
+        (room.requiresPassword ? '<span class="pill warn">有密码</span>' : "") +
+        '<span class="pill">' + esc(policyLabel(room.editPolicy)) + "</span></td>" +
+        "<td>" + esc(room.roomCode) + '<br /><span class="muted">邀请码：' + esc(room.inviteCode || "—") + "</span></td>" +
+        "<td>" + esc(room.ownerName || "—") + '<br /><span class="muted">' + esc(room.ownerId || "") + "</span></td>" +
+        '<td>v' + room.version + '<br /><span class="muted">更新：' + formatTime(room.updatedAt) + "</span></td>" +
+        "<td>成员 " + (room.members || []).length + "：<br />" + (membersHtml || '<span class="muted">无</span>') +
+        "<br />在线 " + room.onlineCount + "：<br />" + (presencesHtml || '<span class="muted">无</span>') + "</td>" +
+        "<td>总计 " + formatSize(room.totalBytes) + '<br /><span class="muted">画布 ' + formatSize(room.stageBytes) + " / 附件 " + formatSize(room.attachmentBytes) + "</span></td>" +
+        "<td>" + (requests.length === 0 ? '<span class="muted">无</span>' : requests.map(function (request) {
+          return "<div>" + esc(request.name || request.email) + (request.message ? "：" + esc(request.message) : "") + "</div>";
+        }).join("")) + "</td>" +
+        '<td><button class="small danger" data-action="delete-room" data-room-id="' + esc(room.roomId) + '" data-title="' + esc(room.title) + '">删除画布</button></td></tr>';
+    });
+    html += "</tbody></table></div></div>";
+    document.getElementById("adminContent").innerHTML = html;
+  }
+  function renderAdminUsers() {
+    var html = '<div class="card"><div class="table-wrap"><table><thead><tr><th>用户</th><th>角色 / 类型</th><th>状态</th><th>名下画布</th><th>操作</th></tr></thead><tbody>';
+    if (state.admin.users.length === 0) html += '<tr><td colspan="5" class="muted">暂无用户</td></tr>';
+    state.admin.users.forEach(function (user) {
+      var roomsHtml = (user.rooms || []).length === 0 ? '<span class="muted">无</span>' : (user.rooms || []).map(function (room) {
+        return "<div>" + esc(room.title) + "（" + esc(room.roomCode) + "）· " + formatSize(room.totalBytes) + (room.listed ? " · 公开" : "") + "</div>";
+      }).join("");
+      html += "<tr><td><strong>" + esc(user.name || "—") + "</strong><br />" + esc(user.email) +
+        '<br /><span class="muted">' + esc(user.userId) + "</span></td>" +
+        "<td>" + (user.role === "admin" ? '<span class="pill admin">管理员</span>' : '<span class="pill">普通用户</span>') +
+        '<span class="pill">' + (user.provider === "local" ? "本地账号" : "官方账号") + "</span></td>" +
+        "<td>" + (user.disabled ? '<span class="pill warn">已禁用</span>' : '<span class="pill ok">正常</span>') +
+        '<br /><span class="muted">注册：' + formatTime(user.createdAt) + "</span></td>" +
+        "<td>" + user.roomCount + " 个 · " + formatSize(user.totalBytes) + "<br />" + roomsHtml + "</td>" +
+        "<td>" +
+        (user.localAccount ? '<button class="small" data-action="reset-password" data-user-id="' + esc(user.userId) + '">重置密码</button>' : '<span class="muted">官方账号请在官方平台重置</span><br />') +
+        '<button class="small" data-action="toggle-disabled" data-user-id="' + esc(user.userId) + '" data-disabled="' + (user.disabled ? "1" : "0") + '">' + (user.disabled ? "启用" : "禁用") + "</button>" +
+        '<button class="small" data-action="toggle-role" data-user-id="' + esc(user.userId) + '" data-role="' + esc(user.role) + '">' + (user.role === "admin" ? "降为普通用户" : "设为管理员") + "</button>" +
+        '<button class="small" data-action="rename-user" data-user-id="' + esc(user.userId) + '" data-name="' + esc(user.name || "") + '">改名</button>' +
+        "</td></tr>";
+    });
+    html += "</tbody></table></div></div>";
+    document.getElementById("adminContent").innerHTML = html;
+  }
+  function renderAdminReleases() {
+    var html = '<div class="card" style="margin-bottom:12px"><strong>上传安装包</strong><br /><br />' +
+      '<input id="releaseFile" type="file" /> <button id="uploadReleaseBtn" class="primary" type="button">上传</button>' +
+      '<div class="muted" style="margin-top:6px">上传后首页与 /api/public/info 会展示下载链接；建议文件名包含版本号，如 ProjectGraph_1.2.3_x64-setup.exe</div></div>';
+    html += '<div class="card"><div class="table-wrap"><table><thead><tr><th>文件名</th><th>大小</th><th>更新时间</th><th>操作</th></tr></thead><tbody>';
+    if (state.admin.releases.length === 0) html += '<tr><td colspan="4" class="muted">暂无安装包</td></tr>';
+    state.admin.releases.forEach(function (release) {
+      html += "<tr><td>" + esc(release.name) + "</td><td>" + formatSize(release.size) + "</td><td>" + formatTime(release.updatedAt) +
+        '</td><td><a href="/downloads/' + encodeURIComponent(release.name) + '" target="_blank" rel="noopener"><button class="small" type="button">下载</button></a>' +
+        '<button class="small" data-action="copy-link" data-name="' + esc(release.name) + '">复制链接</button>' +
+        '<button class="small danger" data-action="delete-release" data-name="' + esc(release.name) + '">删除</button></td></tr>';
+    });
+    html += "</tbody></table></div></div>";
+    document.getElementById("adminContent").innerHTML = html;
+    var uploadBtn = document.getElementById("uploadReleaseBtn");
+    if (uploadBtn) {
+      uploadBtn.addEventListener("click", async function () {
+        var input = document.getElementById("releaseFile");
+        if (!input.files || input.files.length === 0) { alert("请选择文件"); return; }
+        var file = input.files[0];
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = "上传中...";
+        showAdminError("");
+        try {
+          await api("/api/admin/releases/" + encodeURIComponent(file.name), {
+            method: "PUT",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: file
+          });
+          await loadAdminAll();
+          alert("上传成功");
+        } catch (error) {
+          showAdminError(error.message || String(error));
+        } finally {
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = "上传";
+        }
+      });
+    }
+  }
+  function renderAdmin() {
+    if (!state.isAdmin) return;
+    var meta = state.meta || {};
+    var label = (meta.name || (state.me && state.me.name) || "") + " <" + (meta.email || (state.me && state.me.email) || "") + "> · " + roleLabel(meta.role || "user");
+    setText("whoami", label);
+    updateSidebar();
+    if (state.admin.tab === "rooms") renderAdminRooms();
+    else if (state.admin.tab === "users") renderAdminUsers();
+    else if (state.admin.tab === "releases") renderAdminReleases();
+    else renderAdminOverview();
+  }
+  function handleAuthExpired() {
+    localStorage.removeItem(TOKEN_KEY);
+    state.me = null;
+    showAuth("login");
+    flash("登录已过期，请重新登录。", true);
+  }
+  document.getElementById("adminContent").addEventListener("click", async function (event) {
+    var target = event.target;
+    if (!target || !target.getAttribute) return;
+    var action = target.getAttribute("data-action");
+    if (!action) return;
+    showAdminError("");
+    try {
+      if (action === "delete-room") {
+        var roomId = target.getAttribute("data-room-id");
+        var title = target.getAttribute("data-title");
+        if (!confirm("确定删除画布「" + title + "」吗？该操作不可恢复，将清理房间数据、聊天、附件与备份。")) return;
+        await api("/api/admin/rooms/" + encodeURIComponent(roomId), { method: "DELETE" });
+        await loadAdminAll();
+      } else if (action === "reset-password") {
+        var userId = target.getAttribute("data-user-id");
+        var newPassword = prompt("输入新密码（至少 8 位），留空则自动生成临时密码：");
+        if (newPassword === null) return;
+        var result = await api("/api/admin/users/" + encodeURIComponent(userId) + "/reset-password", {
+          method: "POST",
+          body: newPassword ? { newPassword: newPassword } : {}
+        });
+        if (result.generated) {
+          alert("密码已重置，请把临时密码告知该用户（只显示这一次）：\\n" + result.temporaryPassword);
+        } else {
+          alert("密码已重置，该用户需要重新登录。");
+        }
+        await loadAdminAll();
+      } else if (action === "toggle-disabled") {
+        var uid = target.getAttribute("data-user-id");
+        var isDisabled = target.getAttribute("data-disabled") === "1";
+        if (!confirm(isDisabled ? "确定启用该账号吗？" : "确定禁用该账号吗？禁用后其会话会立即失效。")) return;
+        await api("/api/admin/users/" + encodeURIComponent(uid), { method: "PATCH", body: { disabled: !isDisabled } });
+        await loadAdminAll();
+      } else if (action === "toggle-role") {
+        var uid2 = target.getAttribute("data-user-id");
+        var role = target.getAttribute("data-role");
+        var nextRole = role === "admin" ? "user" : "admin";
+        if (!confirm("确定将角色修改为 " + nextRole + " 吗？")) return;
+        await api("/api/admin/users/" + encodeURIComponent(uid2), { method: "PATCH", body: { role: nextRole } });
+        await loadAdminAll();
+      } else if (action === "rename-user") {
+        var uid3 = target.getAttribute("data-user-id");
+        var currentName = target.getAttribute("data-name") || "";
+        var newName = prompt("输入新的昵称：", currentName);
+        if (newName === null) return;
+        await api("/api/admin/users/" + encodeURIComponent(uid3), { method: "PATCH", body: { name: newName } });
+        await loadAdminAll();
+      } else if (action === "copy-link") {
+        var name = target.getAttribute("data-name");
+        var link = location.origin + "/downloads/" + encodeURIComponent(name);
+        if (navigator.clipboard) await navigator.clipboard.writeText(link);
+        alert("已复制下载链接：\\n" + link);
+      } else if (action === "delete-release") {
+        var releaseName = target.getAttribute("data-name");
+        if (!confirm("确定删除安装包「" + releaseName + "」吗？")) return;
+        await api("/api/admin/releases/" + encodeURIComponent(releaseName), { method: "DELETE" });
+        await loadAdminAll();
+      }
+    } catch (error) {
+      if (error.status === 401) { handleAuthExpired(); return; }
+      showAdminError(error.message || String(error));
     }
   });
-  document.getElementById("loginPassword").addEventListener("keydown", function (event) {
-    if (event.key === "Enter") document.getElementById("loginBtn").click();
-  });
-  document.getElementById("authBox").addEventListener("click", function (event) {
-    if (event.target && event.target.id === "logoutBtn") logout();
-  });
-  document.getElementById("refreshBtn").addEventListener("click", async function () {
-    try { await refreshUser(); } catch (error) { showError(error.message || String(error)); }
-  });
-
   document.getElementById("roomList").addEventListener("click", async function (event) {
     var target = event.target;
     if (!target || !target.getAttribute) return;
@@ -462,6 +986,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         var listed = target.getAttribute("data-listed") === "1";
         await api("/api/user/rooms/" + encodeURIComponent(roomId), { method: "PATCH", body: { listed: !listed } });
         await refreshUser();
+        loadPublic();
       } else if (action === "delete-room") {
         var title = target.getAttribute("data-title");
         if (!confirm("确定删除画布「" + title + "」吗？该操作不可恢复，将同时清理聊天、附件与服务器备份。")) return;
@@ -469,30 +994,88 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         await refreshUser();
       }
     } catch (error) {
+      if (error.status === 401) { handleAuthExpired(); return; }
       showError(error.message || String(error));
     }
   });
+  document.getElementById("topActions").addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || !target.getAttribute) return;
+    var id = target.id || (target.parentElement && target.parentElement.id) || "";
+    if (id === "topSettingsBtn") {
+      openSettings();
+    } else if (id === "topLoginBtn") {
+      showAuth("login");
+    } else if (id === "topRegisterBtn") {
+      showAuth("register");
+    }
+  });
+  document.getElementById("authTabLogin").addEventListener("click", function () { setAuthMode("login"); });
+  document.getElementById("authTabRegister").addEventListener("click", function () { setAuthMode("register"); });
+  document.getElementById("loginForm").addEventListener("submit", handleLoginSubmit);
+  document.getElementById("registerForm").addEventListener("submit", handleRegisterSubmit);
+  document.getElementById("settingsCloseBtn").addEventListener("click", closeSettings);
+  document.getElementById("settingsOverlay").addEventListener("click", closeSettings);
+  document.getElementById("settingsBody").addEventListener("click", function (event) {
+    var target = event.target;
+    if (target && target.id === "settingsLogoutBtn") logout();
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") closeSettings();
+  });
+  document.querySelectorAll("[data-portal-tab]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      switchPortalTab(button.getAttribute("data-portal-tab"));
+    });
+  });
+  document.querySelectorAll("[data-admin-tab]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      state.admin.tab = button.getAttribute("data-admin-tab");
+      if (!state.admin.loaded) loadAdminAll();
+      else renderAdmin();
+    });
+  });
+  document.getElementById("refreshBtn").addEventListener("click", async function () {
+    showError("");
+    try {
+      await refreshUser();
+      loadPublic();
+    } catch (error) {
+      if (error.status === 401) { handleAuthExpired(); return; }
+      showError(error.message || String(error));
+    }
+  });
+  document.getElementById("adminRefreshBtn").addEventListener("click", function () { loadAdminAll(); });
 
   (async function init() {
+    renderTopActions();
     await loadPublic();
     if (token()) {
       try {
         await refreshUser();
+        enterAfterAuth();
       } catch (error) {
-        if (error.status === 401) {
-          localStorage.removeItem(TOKEN_KEY);
-          showLoginView("登录已过期，请重新登录");
-        } else {
-          showLoginView("");
-          showError(error.message || String(error));
-        }
+        if (error.status === 401) localStorage.removeItem(TOKEN_KEY);
+        showAuth(initialRoute === "register" ? "register" : "login");
+        if (error.status !== 401) showAuthError(error.message || String(error));
       }
     } else {
-      showLoginView("");
+      showAuth(state.authMode);
     }
     setInterval(refreshRoomsSilently, 15000);
   })();
+
+
+
+
+
+
+
+
+
+
 })();
+
 </script>
 </body>
 </html>`;

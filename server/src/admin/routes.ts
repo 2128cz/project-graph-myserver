@@ -14,7 +14,6 @@ import type { RoomManager } from "../rooms/RoomManager";
 import { RoomError } from "../rooms/RoomManager";
 import type { StatsCollector } from "../stats/StatsCollector";
 import type { UserStore } from "../users/UserStore";
-import { ADMIN_PAGE_HTML } from "../web/pages";
 import { PORTAL_PAGE_HTML } from "../web/portalPage";
 
 export interface AdminRouteDeps {
@@ -132,7 +131,12 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
 
   app.get("/admin", async (_request, reply) => {
     reply.type("text/html; charset=utf-8");
-    return ADMIN_PAGE_HTML;
+    return PORTAL_PAGE_HTML;
+  });
+
+  app.get("/register", async (_request, reply) => {
+    reply.type("text/html; charset=utf-8");
+    return PORTAL_PAGE_HTML;
   });
 
   app.get("/api/public/info", async () => ({

@@ -1,6 +1,6 @@
 FROM node:26-slim
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN npm install -g pnpm@10.13.1
 
 WORKDIR /app
 

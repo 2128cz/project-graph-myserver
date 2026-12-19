@@ -1,6 +1,8 @@
 node_modules/
 server/node_modules/
 server/data/
+data/
+.env
 *.sqlite
 *.sqlite-*
 *.log

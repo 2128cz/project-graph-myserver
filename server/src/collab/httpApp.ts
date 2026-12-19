@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AttachmentStore } from "../attachments/AttachmentStore";
 import type { AuthUser, AuthVerifier } from "../auth/session";
 import type { ServerConfig } from "../config";
+import { attachRequestLogging, logger } from "../logger";
 import type { PresenceRegistry } from "../presence/PresenceRegistry";
 import type { RoomManager } from "../rooms/RoomManager";
 import { RoomError } from "../rooms/RoomManager";
@@ -89,6 +90,7 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
     logger: false,
     bodyLimit: config.maxAttachmentBytes + 1024 * 1024,
   });
+  attachRequestLogging(app);
 
   app.addHook("onRequest", async (request) => {
     const length = Number(request.headers["content-length"] ?? 0);
@@ -114,7 +116,10 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
     if (statusCode && statusCode >= 400 && statusCode < 500) {
       return reply.status(statusCode).send({ error: (error as Error).message || "请求错误" });
     }
-    request.log.error(error);
+    logger.error("collab-http", "协作接口处理失败", error, {
+      method: request.method,
+      path: request.url.split("?")[0],
+    });
     return reply.status(500).send({ error: "服务器内部错误" });
   });
 
@@ -154,6 +159,17 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
     const user = await requireUser(request, verifier);
     const input = parseBody(createRoomSchema, request.body);
     const room = roomManager.createRoom(user, input);
+    logger.info("room", "创建房间", {
+      roomId: room.roomId,
+      roomCode: room.data.roomCode,
+      title: room.data.title,
+      ownerId: user.id,
+      listed: room.data.listed,
+      inviteRequired: room.data.inviteRequired,
+      defaultRole: room.data.defaultRole,
+      editPolicy: room.data.editPolicy,
+      hasPassword: room.data.passwordHash !== null,
+    });
     return { ...room.toHttpResponse(), you: { ...room.data.members[0] } };
   });
 
@@ -161,6 +177,11 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
     const user = await requireUser(request, verifier);
     const input = parseBody(updateRoomSchema, request.body);
     const room = roomManager.updateSettings(request.params.roomId, user.id, input);
+    logger.info("room", "更新房间设置", {
+      roomId: room.roomId,
+      userId: user.id,
+      fields: Object.keys(input).join(","),
+    });
     registry.broadcast(room.roomId, { type: "room_update", room: room.toSummary() });
     return room.toHttpResponse();
   });
@@ -172,6 +193,12 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
       throw new RoomError(400, "请提供房间号或邀请码");
     }
     const { room, member, created } = roomManager.joinRoom(user, input);
+    logger.info("room", created ? "加入房间（新增成员）" : "加入房间", {
+      roomId: room.roomId,
+      roomCode: room.data.roomCode,
+      userId: user.id,
+      role: member.role,
+    });
     if (created) {
       registry.broadcast(room.roomId, { type: "member_update", member: { ...member } });
       registry.broadcast(room.roomId, { type: "room_update", room: room.toSummary() });
@@ -187,6 +214,11 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
       user,
       input.message ?? "",
     );
+    logger.info("room", "申请编辑权限", {
+      roomId: room.roomId,
+      userId: user.id,
+      requestId: editRequest.id,
+    });
     registry.broadcast(room.roomId, { type: "edit_request", request: { ...editRequest } });
     return { request: editRequest };
   });
@@ -202,6 +234,12 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
         request.params.requestId,
         input.approve,
       );
+      logger.info("room", input.approve ? "批准编辑权限" : "拒绝编辑权限", {
+        roomId: room.roomId,
+        resolverId: user.id,
+        targetUserId: editRequest.userId,
+        requestId: editRequest.id,
+      });
       registry.broadcast(room.roomId, { type: "edit_request", request: { ...editRequest } });
       if (member) {
         registry.updateMemberRole(room.roomId, member.userId, member.role);
@@ -217,6 +255,12 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
       const user = await requireUser(request, verifier);
       const input = parseBody(memberRoleSchema, request.body);
       const member = roomManager.setMemberRole(request.params.roomId, user.id, request.params.userId, input.role);
+      logger.info("room", "修改成员角色", {
+        roomId: request.params.roomId,
+        operatorId: user.id,
+        targetUserId: member.userId,
+        role: member.role,
+      });
       registry.updateMemberRole(request.params.roomId, member.userId, member.role);
       registry.broadcast(request.params.roomId, { type: "member_update", member: { ...member } });
       return { member };
@@ -272,6 +316,13 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
           ? contentTypeHeader
           : "application/octet-stream";
       attachmentStore.save(room.roomId, attachmentId, data, contentType);
+      logger.info("room", "上传附件", {
+        roomId: room.roomId,
+        userId: user.id,
+        attachmentId,
+        bytes: data.length,
+        contentType,
+      });
       registry.broadcast(room.roomId, { type: "attachment", attachmentId, contentType });
       return { ok: true };
     },

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
 import type { ServerConfig } from "../config";
+import { logger } from "../logger";
 import type { UserStore } from "../users/UserStore";
 import type { AuthInstance } from "./betterAuth";
 
@@ -37,25 +38,42 @@ export function registerAuthRoutes(
         reply.header("set-cookie", cookies);
       }
       const text = await response.text();
+      const authAction =
+        request.method === "POST"
+          ? url.pathname === "/api/auth/sign-up/email"
+            ? "注册"
+            : url.pathname === "/api/auth/sign-in/email"
+              ? "登录"
+              : undefined
+          : undefined;
+      let parsedUser: { id?: string; email?: string; name?: string } | undefined;
+      if (text) {
+        try {
+          parsedUser = (JSON.parse(text) as { user?: { id?: string; email?: string; name?: string } }).user;
+        } catch {
+          // 响应不是 JSON 时跳过用户信息解析
+        }
+      }
+      if (authAction) {
+        if (response.ok) {
+          logger.info("auth", `${authAction}成功`, { userId: parsedUser?.id, email: parsedUser?.email });
+        } else {
+          logger.warn("auth", `${authAction}失败`, { status: response.status });
+        }
+      }
       if (
         response.ok &&
         request.method === "POST" &&
         url.pathname === "/api/auth/sign-up/email" &&
         userStore &&
-        text
+        parsedUser?.id &&
+        parsedUser.email
       ) {
-        try {
-          const parsed = JSON.parse(text) as { user?: { id?: string; email?: string; name?: string } };
-          if (parsed.user?.id && parsed.user.email) {
-            userStore.registerLocalUser({
-              id: parsed.user.id,
-              email: parsed.user.email,
-              name: parsed.user.name ?? "",
-            });
-          }
-        } catch {
-          // 响应不是 JSON 时跳过元数据同步，登录后会由 verifier 补齐
-        }
+        userStore.registerLocalUser({
+          id: parsedUser.id,
+          email: parsedUser.email,
+          name: parsedUser.name ?? "",
+        });
       }
       return reply.send(text || null);
     },

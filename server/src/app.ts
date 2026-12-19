@@ -9,6 +9,7 @@ import { registerCloudRoutes } from "./cloud";
 import { buildCollabApp } from "./collab/httpApp";
 import { attachCollabWs } from "./collab/wsServer";
 import type { ServerConfig } from "./config";
+import { attachRequestLogging, logger } from "./logger";
 import { PresenceRegistry } from "./presence/PresenceRegistry";
 import { ReleaseStore } from "./releases/ReleaseStore";
 import { RoomError } from "./rooms/RoomManager";
@@ -55,6 +56,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   const verifier = withVerifierCache(baseVerifier);
 
   const apiApp = Fastify({ logger: false, bodyLimit: config.maxReleaseBytes + 1024 * 1024 });
+  attachRequestLogging(apiApp);
   apiApp.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => {
     done(null, body);
   });
@@ -69,7 +71,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     if (statusCode && statusCode >= 400 && statusCode < 500) {
       return reply.status(statusCode).send({ error: (error as Error).message || "请求错误" });
     }
-    request.log.error(error);
+    logger.error("http", "API 请求处理失败", error, { method: request.method, path: request.url.split("?")[0] });
     return reply.status(500).send({ error: "服务器内部错误" });
   });
   apiApp.get("/health", async () => ({ ok: true }));

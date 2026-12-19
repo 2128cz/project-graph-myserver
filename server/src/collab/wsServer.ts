@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AuthUser, AuthVerifier } from "../auth/session";
 import type { ServerConfig } from "../config";
+import { logger } from "../logger";
 import type { PresenceConnection, PresenceRegistry } from "../presence/PresenceRegistry";
 import type { RoomManager } from "../rooms/RoomManager";
 import type { StatsCollector } from "../stats/StatsCollector";
@@ -18,6 +19,7 @@ export interface CollabWsDeps {
 }
 
 class WsConnection implements PresenceConnection {
+  readonly connId = crypto.randomUUID().slice(0, 8);
   sessionId = "";
   presence!: CollabPresence;
   user: AuthUser | null = null;
@@ -63,6 +65,12 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
   function leaveCurrentRoom(conn: WsConnection): void {
     if (!conn.roomId) return;
     const roomId = conn.roomId;
+    logger.info("ws", "离开房间", {
+      connId: conn.connId,
+      roomId,
+      userId: conn.user?.id,
+      sessionId: conn.sessionId,
+    });
     conn.roomId = null;
     registry.remove(roomId, conn.sessionId);
     conn.sessionId = "";
@@ -92,11 +100,13 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
       case "auth": {
         const user = await verifier.verify(msg.token);
         if (!user) {
+          logger.warn("ws", "认证失败", { connId: conn.connId });
           sendError(conn, "认证失败");
           conn.ws.close(4001, "auth failed");
           return;
         }
         conn.user = user;
+        logger.info("ws", "认证成功", { connId: conn.connId, userId: user.id, email: user.email });
         conn.send({ type: "auth_ok", user: { id: user.id, email: user.email, name: user.name } });
         return;
       }
@@ -108,12 +118,18 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
         }
         const room = roomManager.getRoom(msg.roomId);
         if (!room) {
+          logger.warn("ws", "加入房间失败：房间不存在", { connId: conn.connId, roomId: msg.roomId });
           sendError(conn, "房间不存在");
           conn.ws.close(4003, "join failed");
           return;
         }
         const member = room.findMember(conn.user.id);
         if (!member) {
+          logger.warn("ws", "加入房间失败：非房间成员", {
+            connId: conn.connId,
+            roomId: room.roomId,
+            userId: conn.user.id,
+          });
           sendError(conn, "你不是该房间成员");
           conn.ws.close(4003, "join failed");
           return;
@@ -131,6 +147,16 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
           color,
         };
         registry.add(room.roomId, conn);
+        logger.info("ws", "加入房间", {
+          connId: conn.connId,
+          roomId: room.roomId,
+          roomCode: room.data.roomCode,
+          title: room.data.title,
+          userId: conn.user.id,
+          role: member.role,
+          sessionId: conn.sessionId,
+          online: registry.onlineCount(room.roomId),
+        });
         conn.send({
           type: "joined",
           roomId: room.roomId,
@@ -155,6 +181,14 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
         const result = roomManager.applyOp(conn.roomId, conn.user.id, msg.baseVersion, msg.delta);
         if (result.ok) {
           stats.recordOp();
+          logger.info("ws", "同步提交", {
+            roomId: conn.roomId,
+            userId: conn.user.id,
+            baseVersion: msg.baseVersion,
+            version: result.version,
+            bytes: Buffer.byteLength(text),
+            opId: msg.opId,
+          });
           registry.broadcast(conn.roomId, {
             type: "op",
             version: result.version,
@@ -164,6 +198,13 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
           });
           return;
         }
+        logger.warn("ws", "同步提交被拒绝", {
+          roomId: conn.roomId,
+          userId: conn.user.id,
+          baseVersion: msg.baseVersion,
+          serverVersion: result.serverVersion,
+          reason: result.reason,
+        });
         if (result.kind === "conflict" && result.snapshot) {
           conn.send({
             type: "reject",
@@ -220,11 +261,21 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
           createdAt: Date.now(),
         };
         roomManager.appendChat(conn.roomId, message);
+        logger.info("ws", "聊天消息", {
+          roomId: conn.roomId,
+          userId: conn.user?.id,
+          length: text.length,
+        });
         registry.broadcast(conn.roomId, { type: "chat", message });
         return;
       }
       case "view_invite": {
         if (!conn.roomId) return;
+        logger.info("ws", "视角邀请", {
+          roomId: conn.roomId,
+          userId: conn.user?.id,
+          targetSessionId: msg.targetSessionId,
+        });
         registry.broadcast(
           conn.roomId,
           { type: "view_invite", sessionId: conn.sessionId, targetSessionId: msg.targetSessionId ?? null },
@@ -243,6 +294,7 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
     const conn = new WsConnection(ws, stats);
     connections.add(conn);
     stats.recordConnection(1);
+    logger.info("ws", "新连接", { connId: conn.connId, connections: connections.size });
     let chain: Promise<void> = Promise.resolve();
 
     ws.on("message", (data) => {
@@ -251,17 +303,18 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
       chain = chain
         .then(() => handleClientMessage(conn, text))
         .catch((error) => {
-          console.error("[ws] message handling failed", error);
+          logger.error("ws", "消息处理失败", error, { connId: conn.connId });
           sendError(conn, "服务器处理消息失败");
         });
     });
-    ws.on("close", () => {
+    ws.on("close", (code) => {
       leaveCurrentRoom(conn);
       connections.delete(conn);
       stats.recordConnection(-1);
+      logger.info("ws", "连接断开", { connId: conn.connId, code, connections: connections.size });
     });
     ws.on("error", (error) => {
-      console.error("[ws] socket error", error);
+      logger.error("ws", "连接异常", error, { connId: conn.connId });
     });
   }
 

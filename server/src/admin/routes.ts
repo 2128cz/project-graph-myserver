@@ -5,6 +5,7 @@ import type { AttachmentStore } from "../attachments/AttachmentStore";
 import type { AuthUser, AuthVerifier } from "../auth/session";
 import { requireUser } from "../collab/httpApp";
 import type { ServerConfig } from "../config";
+import { logger } from "../logger";
 import type { PresenceRegistry } from "../presence/PresenceRegistry";
 import type { ReleaseStore } from "../releases/ReleaseStore";
 import type { Room } from "../rooms/Room";
@@ -169,6 +170,7 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
     await requireAdmin(request);
     const room = roomManager.deleteRoom(request.params.roomId);
     if (!room) throw new RoomError(404, "房间不存在");
+    logger.info("admin", "删除房间", { roomId: room.roomId, title: room.data.title });
     attachmentStore.deleteRoom(request.params.roomId);
     registry.broadcast(request.params.roomId, { type: "error", message: "房间已被管理员删除" });
     registry.closeRoom(request.params.roomId);
@@ -207,6 +209,7 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
     const generated = !input.newPassword;
     const password = input.newPassword ?? generatePassword();
     await userStore.resetLocalPassword(request.params.userId, password);
+    logger.info("admin", "重置用户密码", { userId: request.params.userId, generated });
     verifier.clear?.();
     return { ok: true, generated, temporaryPassword: generated ? password : undefined };
   });
@@ -221,6 +224,12 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
     if (input.name !== undefined) userStore.renameUser(request.params.userId, input.name);
     if (input.role !== undefined) userStore.setRole(request.params.userId, input.role);
     if (input.disabled !== undefined) userStore.setDisabled(request.params.userId, input.disabled);
+    logger.info("admin", "更新用户信息", {
+      userId: request.params.userId,
+      fields: Object.keys(input).join(","),
+      role: input.role,
+      disabled: input.disabled,
+    });
     verifier.clear?.();
     return { user: userStore.getUser(request.params.userId) };
   });
@@ -245,7 +254,9 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
       if (data.length === 0) throw new RoomError(400, "上传内容为空");
       if (data.length > config.maxReleaseBytes) throw new RoomError(413, "文件过大");
       try {
-        return { release: releaseStore.save(filename, data) };
+        const release = releaseStore.save(filename, data);
+        logger.info("admin", "上传客户端安装包", { filename, bytes: data.length });
+        return { release };
       } catch (error) {
         throw new RoomError(400, error instanceof Error ? error.message : "文件名不合法");
       }
@@ -256,6 +267,7 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
     await requireAdmin(request);
     const filename = decodeURIComponent(request.params.filename);
     if (!releaseStore.delete(filename)) throw new RoomError(404, "文件不存在");
+    logger.info("admin", "删除客户端安装包", { filename });
     return { ok: true };
   });
 }

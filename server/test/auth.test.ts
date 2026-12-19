@@ -1,4 +1,33 @@
+import http from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+function postWithOrigin(url: string, origin: string, body: string): Promise<{ status: number; body: string }> {
+  const target = new URL(url);
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      {
+        hostname: target.hostname,
+        port: target.port,
+        path: target.pathname,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(body),
+          origin,
+        },
+      },
+      (response) => {
+        let text = "";
+        response.on("data", (chunk) => {
+          text += chunk;
+        });
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body: text }));
+      },
+    );
+    request.on("error", reject);
+    request.end(body);
+  });
+}
 import { collabFetch, registerAndSignIn, startTestServer, TestWsClient, type TestServerContext } from "./helpers";
 
 describe("account & cloud endpoints", () => {
@@ -29,6 +58,30 @@ describe("account & cloud endpoints", () => {
     const verify = await ctx.server.verifier.verify(created.token);
     expect(verify).toEqual({ id: created.user.id, email: "alice@example.com", name: "Alice" });
     expect(await ctx.server.verifier.verify("bogus-token")).toBeNull();
+  });
+
+  it("allows sign-in from desktop client origins", async () => {
+    const api = ctx.server.apiUrl;
+    await registerAndSignIn(api, "origin@example.com", "Origin");
+    const body = JSON.stringify({ email: "origin@example.com", password: "password12345" });
+
+    expect(ctx.server.config.trustedOrigins).toEqual(
+      expect.arrayContaining([
+        "http://localhost:1420",
+        "http://127.0.0.1:1420",
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+      ]),
+    );
+
+    const signInUrl = `${api}/api/auth/sign-in/email`;
+    const allowed = await postWithOrigin(signInUrl, "http://localhost:1420", body);
+    expect(allowed.status).toBe(200);
+    expect((JSON.parse(allowed.body) as { token?: string }).token).toBeTruthy();
+
+    const tauri = await postWithOrigin(signInUrl, "tauri://localhost", body);
+    expect(tauri.status).toBe(200);
   });
 
   it("rejects collab requests without a valid token", async () => {

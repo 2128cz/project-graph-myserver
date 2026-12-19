@@ -16,7 +16,7 @@ export function createAuth(config: ServerConfig) {
     database: db,
     secret: config.authSecret,
     baseURL: config.authBaseUrl,
-    trustedOrigins: [config.authBaseUrl],
+    trustedOrigins: config.trustedOrigins,
     emailAndPassword: { enabled: true },
     plugins: [bearer()],
   });

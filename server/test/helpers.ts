@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import net from "node:net";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { WebSocket } from "ws";
@@ -12,7 +14,19 @@ export interface TestServerContext {
   cleanup(): Promise<void>;
 }
 
+function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address() as AddressInfo;
+      probe.close(() => resolve(address.port));
+    });
+  });
+}
+
 export function createTestConfig(dataDir: string, overrides: Partial<ServerConfig> = {}): ServerConfig {
+  const authBaseUrl = overrides.authBaseUrl ?? "http://localhost:3000";
   return {
     host: "127.0.0.1",
     apiPort: 0,
@@ -24,14 +38,41 @@ export function createTestConfig(dataDir: string, overrides: Partial<ServerConfi
     authMode: "local",
     authVerifyUrl: null,
     authSecret: "test-secret-1234567890-abcdefghijklmnop",
-    authBaseUrl: "http://localhost:3000",
+    authBaseUrl,
+    trustedOrigins: [
+      authBaseUrl,
+      "http://localhost:1420",
+      "http://127.0.0.1:1420",
+      "tauri://localhost",
+      "http://tauri.localhost",
+      "https://tauri.localhost",
+    ],
     ...overrides,
   };
 }
 
 export async function startTestServer(overrides: Partial<ServerConfig> = {}): Promise<TestServerContext> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pg-server-test-"));
-  const config = createTestConfig(dataDir, overrides);
+  let configOverrides = overrides;
+  if (!overrides.apiPort) {
+    const apiPort = await getFreePort();
+    const authBaseUrl = overrides.authBaseUrl ?? `http://localhost:${apiPort}`;
+    configOverrides = {
+      apiPort,
+      authBaseUrl,
+      trustedOrigins: [
+        authBaseUrl,
+        "http://localhost:1420",
+        "http://127.0.0.1:1420",
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        ...(overrides.trustedOrigins ?? []),
+      ],
+      ...overrides,
+    };
+  }
+  const config = createTestConfig(dataDir, configOverrides);
   const server = await startServer(config);
   return {
     server,

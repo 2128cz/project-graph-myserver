@@ -201,6 +201,7 @@ describe("persistence and config", () => {
       AUTH_VERIFY_URL: "https://hub.graphif.dev/",
       AUTH_SECRET: "secret",
       AUTH_BASE_URL: "https://api.example.com/",
+      AUTH_TRUSTED_ORIGINS: "https://client.example.com/, http://localhost:9999",
     });
     expect(custom).toMatchObject({
       host: "0.0.0.0",
@@ -213,6 +214,15 @@ describe("persistence and config", () => {
       authSecret: "secret",
       authBaseUrl: "https://api.example.com",
     });
+    expect(custom.trustedOrigins).toEqual(
+      expect.arrayContaining([
+        "https://api.example.com",
+        "http://localhost:1420",
+        "tauri://localhost",
+        "https://client.example.com",
+        "http://localhost:9999",
+      ]),
+    );
     expect(path.isAbsolute(custom.dataDir)).toBe(true);
   });
 

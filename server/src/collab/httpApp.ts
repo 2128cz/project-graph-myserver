@@ -7,6 +7,7 @@ import { attachRequestLogging, logger } from "../logger";
 import type { PresenceRegistry } from "../presence/PresenceRegistry";
 import type { RoomManager } from "../rooms/RoomManager";
 import { RoomError } from "../rooms/RoomManager";
+import { UploadProgressRegistry } from "../rooms/UploadProgress";
 import type { StatsCollector } from "../stats/StatsCollector";
 import type { UserStore } from "../users/UserStore";
 
@@ -84,8 +85,16 @@ export async function requireUser(request: FastifyRequest, verifier: AuthVerifie
   return user;
 }
 
+function getProgressId(request: FastifyRequest): string | null {
+  const raw = request.headers["x-upload-progress-id"];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (!value || !/^[A-Za-z0-9_-]{1,64}$/.test(value)) return null;
+  return value;
+}
+
 export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
   const { config, verifier, roomManager, attachmentStore, registry, userStore, stats } = deps;
+  const uploadProgress = new UploadProgressRegistry();
   const app = Fastify({
     logger: false,
     bodyLimit: config.maxAttachmentBytes + 1024 * 1024,
@@ -129,6 +138,11 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
 
   app.get("/health", async () => ({ ok: true }));
 
+  app.get<{ Params: { uploadId: string } }>("/api/collab/upload-progress/:uploadId", async (request) => {
+    await requireUser(request, verifier);
+    return { progress: uploadProgress.get(request.params.uploadId) };
+  });
+
   app.get<{ Querystring: { scope?: string } }>("/api/collab/rooms", async (request) => {
     const user = await requireUser(request, verifier);
     const scope = request.query.scope ?? "public";
@@ -156,21 +170,35 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
   });
 
   app.post("/api/collab/rooms", async (request) => {
-    const user = await requireUser(request, verifier);
-    const input = parseBody(createRoomSchema, request.body);
-    const room = roomManager.createRoom(user, input);
-    logger.info("room", "创建房间", {
-      roomId: room.roomId,
-      roomCode: room.data.roomCode,
-      title: room.data.title,
-      ownerId: user.id,
-      listed: room.data.listed,
-      inviteRequired: room.data.inviteRequired,
-      defaultRole: room.data.defaultRole,
-      editPolicy: room.data.editPolicy,
-      hasPassword: room.data.passwordHash !== null,
-    });
-    return { ...room.toHttpResponse(), you: { ...room.data.members[0] } };
+    const progressId = getProgressId(request);
+    try {
+      const user = await requireUser(request, verifier);
+      if (progressId) uploadProgress.set(progressId, 15, "服务器已收到画布，正在解析数据");
+      const input = parseBody(createRoomSchema, request.body);
+      if (progressId) {
+        uploadProgress.set(progressId, 35, `画布校验通过（${input.stage.order.length} 个对象），正在生成房间`);
+      }
+      const room = roomManager.createRoom(user, input);
+      if (progressId) uploadProgress.set(progressId, 85, "房间已保存，正在完成创建");
+      logger.info("room", "创建房间", {
+        roomId: room.roomId,
+        roomCode: room.data.roomCode,
+        title: room.data.title,
+        ownerId: user.id,
+        listed: room.data.listed,
+        inviteRequired: room.data.inviteRequired,
+        defaultRole: room.data.defaultRole,
+        editPolicy: room.data.editPolicy,
+        hasPassword: room.data.passwordHash !== null,
+      });
+      if (progressId) uploadProgress.set(progressId, 100, "房间创建成功", "success");
+      return { ...room.toHttpResponse(), you: { ...room.data.members[0] } };
+    } catch (error) {
+      if (progressId) {
+        uploadProgress.fail(progressId, error instanceof Error ? error.message : "创建房间失败");
+      }
+      throw error;
+    }
   });
 
   app.patch<{ Params: { roomId: string } }>("/api/collab/rooms/:roomId", async (request) => {

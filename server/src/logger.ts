@@ -60,7 +60,7 @@ export const logger = {
 export function attachRequestLogging(app: FastifyInstance): void {
   app.addHook("onResponse", async (request, reply) => {
     const path = request.url.split("?")[0];
-    if (path === "/health") return;
+    if (path === "/health" || path.startsWith("/api/collab/upload-progress/")) return;
     logger.info("http", `${request.method} ${path}`, {
       status: reply.statusCode,
       ms: Math.round(reply.elapsedTime),

@@ -1,6 +1,7 @@
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-export type AuthMode = "local" | "remote";
+export type AuthMode = "local" | "remote" | "hybrid";
 
 export interface ServerConfig {
   host: string;
@@ -8,13 +9,16 @@ export interface ServerConfig {
   collabPort: number;
   dataDir: string;
   dbPath: string;
+  metaDbPath: string;
   maxAttachmentBytes: number;
+  maxReleaseBytes: number;
   heartbeatTimeoutMs: number;
   authMode: AuthMode;
   authVerifyUrl: string | null;
   authSecret: string;
   authBaseUrl: string;
   trustedOrigins: string[];
+  serverName: string;
 }
 
 const DEFAULT_CLIENT_ORIGINS = [
@@ -24,6 +28,8 @@ const DEFAULT_CLIENT_ORIGINS = [
   "http://tauri.localhost",
   "https://tauri.localhost",
 ];
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 function parseTrustedOrigins(raw: string | undefined, authBaseUrl: string): string[] {
   const origins = new Set<string>([authBaseUrl, ...DEFAULT_CLIENT_ORIGINS]);
@@ -40,24 +46,33 @@ function intFromEnv(value: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
+function parseAuthMode(value: string | undefined): AuthMode {
+  if (value === "remote") return "remote";
+  if (value === "hybrid") return "hybrid";
+  return "local";
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
-  const dataDir = path.resolve(env.DATA_DIR || "data");
+  const dataDir = env.DATA_DIR ? path.resolve(env.DATA_DIR) : path.join(REPO_ROOT, "data");
   const apiPort = intFromEnv(env.API_PORT, 3000);
   const host = env.HOST || "127.0.0.1";
-  const authMode: AuthMode = env.AUTH_MODE === "remote" ? "remote" : "local";
+  const authMode = parseAuthMode(env.AUTH_MODE);
   const authBaseUrl = (env.AUTH_BASE_URL || `http://localhost:${apiPort}`).replace(/\/+$/, "");
   return {
     host,
     apiPort,
     dataDir,
     dbPath: path.resolve(env.AUTH_DB_PATH || path.join(dataDir, "auth.sqlite")),
+    metaDbPath: path.resolve(env.META_DB_PATH || path.join(dataDir, "server.sqlite")),
     collabPort: intFromEnv(env.COLLAB_PORT, 3100),
     maxAttachmentBytes: intFromEnv(env.MAX_ATTACHMENT_BYTES, 50 * 1024 * 1024),
+    maxReleaseBytes: intFromEnv(env.MAX_RELEASE_BYTES, 512 * 1024 * 1024),
     heartbeatTimeoutMs: intFromEnv(env.HEARTBEAT_TIMEOUT_MS, 60_000),
     authMode,
     authVerifyUrl: env.AUTH_VERIFY_URL ? env.AUTH_VERIFY_URL.replace(/\/+$/, "") : null,
     authSecret: env.AUTH_SECRET || "project-graph-myserver-dev-secret-change-me",
     authBaseUrl,
     trustedOrigins: parseTrustedOrigins(env.AUTH_TRUSTED_ORIGINS, authBaseUrl),
+    serverName: (env.SERVER_NAME || "Project Graph 协作服务器").trim() || "Project Graph 协作服务器",
   };
 }

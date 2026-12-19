@@ -6,6 +6,8 @@ import type { ServerConfig } from "../config";
 import type { PresenceRegistry } from "../presence/PresenceRegistry";
 import type { RoomManager } from "../rooms/RoomManager";
 import { RoomError } from "../rooms/RoomManager";
+import type { StatsCollector } from "../stats/StatsCollector";
+import type { UserStore } from "../users/UserStore";
 
 export interface CollabHttpDeps {
   config: ServerConfig;
@@ -13,6 +15,8 @@ export interface CollabHttpDeps {
   roomManager: RoomManager;
   attachmentStore: AttachmentStore;
   registry: PresenceRegistry;
+  userStore: UserStore;
+  stats?: StatsCollector;
 }
 
 const stageSchema = z.object({
@@ -29,11 +33,37 @@ const createRoomSchema = z.object({
   stage: stageSchema,
   tags: z.array(z.string()),
   references: referencesSchema,
+  title: z.string().max(200).optional(),
+  description: z.string().max(1000).optional(),
+  roomCode: z.string().max(64).optional(),
+  listed: z.boolean().optional(),
+  inviteRequired: z.boolean().optional(),
+  password: z.string().max(128).nullish(),
+  defaultRole: z.enum(["editor", "viewer"]).optional(),
+  editPolicy: z.enum(["open", "request", "invite"]).optional(),
 });
 
 const joinRoomSchema = z.object({
-  inviteCode: z.string().min(1).max(64),
+  roomId: z.string().max(128).optional(),
+  roomCode: z.string().max(64).optional(),
+  inviteCode: z.string().max(64).optional(),
+  password: z.string().max(128).optional(),
 });
+
+const updateRoomSchema = z.object({
+  title: z.string().max(200).optional(),
+  description: z.string().max(1000).optional(),
+  roomCode: z.string().max(64).optional(),
+  listed: z.boolean().optional(),
+  inviteRequired: z.boolean().optional(),
+  defaultRole: z.enum(["editor", "viewer"]).optional(),
+  editPolicy: z.enum(["open", "request", "invite"]).optional(),
+  password: z.string().max(128).nullish(),
+});
+
+const editRequestSchema = z.object({ message: z.string().max(300).optional() });
+const resolveEditRequestSchema = z.object({ approve: z.boolean() });
+const memberRoleSchema = z.object({ role: z.enum(["editor", "viewer"]) });
 
 function parseBody<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
@@ -54,10 +84,19 @@ export async function requireUser(request: FastifyRequest, verifier: AuthVerifie
 }
 
 export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
-  const { config, verifier, roomManager, attachmentStore, registry } = deps;
+  const { config, verifier, roomManager, attachmentStore, registry, userStore, stats } = deps;
   const app = Fastify({
     logger: false,
     bodyLimit: config.maxAttachmentBytes + 1024 * 1024,
+  });
+
+  app.addHook("onRequest", async (request) => {
+    const length = Number(request.headers["content-length"] ?? 0);
+    if (Number.isFinite(length) && length > 0) stats?.recordBytesIn(length);
+  });
+  app.addHook("onResponse", async (_request, reply) => {
+    const length = Number(reply.getHeader("content-length") ?? 0);
+    if (Number.isFinite(length) && length > 0) stats?.recordBytesOut(length);
   });
 
   app.addContentTypeParser("*", { parseAs: "buffer" }, (_request, body, done) => {
@@ -85,18 +124,111 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
 
   app.get("/health", async () => ({ ok: true }));
 
+  app.get<{ Querystring: { scope?: string } }>("/api/collab/rooms", async (request) => {
+    const user = await requireUser(request, verifier);
+    const scope = request.query.scope ?? "public";
+    const summaries =
+      scope === "mine"
+        ? roomManager.listRoomsByOwner(user.id)
+        : scope === "joined"
+          ? roomManager.listRoomsByMember(user.id)
+          : roomManager.listPublicRooms();
+    return {
+      rooms: summaries.map((summary) => ({
+        ...summary,
+        ownerName: userStore.getUser(summary.ownerId)?.name ?? "",
+        onlineCount: registry.onlineCount(summary.roomId),
+      })),
+    };
+  });
+
+  app.get<{ Params: { roomId: string } }>("/api/collab/rooms/:roomId", async (request) => {
+    const user = await requireUser(request, verifier);
+    const room = roomManager.getRoom(request.params.roomId);
+    if (!room) throw new RoomError(404, "房间不存在");
+    const member = roomManager.requireMember(room, user.id);
+    return { ...room.toHttpResponse(), you: { ...member } };
+  });
+
   app.post("/api/collab/rooms", async (request) => {
     const user = await requireUser(request, verifier);
     const input = parseBody(createRoomSchema, request.body);
     const room = roomManager.createRoom(user, input);
+    return { ...room.toHttpResponse(), you: { ...room.data.members[0] } };
+  });
+
+  app.patch<{ Params: { roomId: string } }>("/api/collab/rooms/:roomId", async (request) => {
+    const user = await requireUser(request, verifier);
+    const input = parseBody(updateRoomSchema, request.body);
+    const room = roomManager.updateSettings(request.params.roomId, user.id, input);
+    registry.broadcast(room.roomId, { type: "room_update", room: room.toSummary() });
     return room.toHttpResponse();
   });
 
   app.post("/api/collab/rooms/join", async (request) => {
     const user = await requireUser(request, verifier);
     const input = parseBody(joinRoomSchema, request.body);
-    const { room, member } = roomManager.joinByInvite(user, input.inviteCode);
+    if (!input.roomId && !input.roomCode && !input.inviteCode) {
+      throw new RoomError(400, "请提供房间号或邀请码");
+    }
+    const { room, member, created } = roomManager.joinRoom(user, input);
+    if (created) {
+      registry.broadcast(room.roomId, { type: "member_update", member: { ...member } });
+      registry.broadcast(room.roomId, { type: "room_update", room: room.toSummary() });
+    }
     return { ...room.toHttpResponse(), you: { ...member } };
+  });
+
+  app.post<{ Params: { roomId: string } }>("/api/collab/rooms/:roomId/edit-requests", async (request) => {
+    const user = await requireUser(request, verifier);
+    const input = parseBody(editRequestSchema, request.body ?? {});
+    const { room, request: editRequest } = roomManager.createEditRequest(
+      request.params.roomId,
+      user,
+      input.message ?? "",
+    );
+    registry.broadcast(room.roomId, { type: "edit_request", request: { ...editRequest } });
+    return { request: editRequest };
+  });
+
+  app.post<{ Params: { roomId: string; requestId: string } }>(
+    "/api/collab/rooms/:roomId/edit-requests/:requestId/resolve",
+    async (request) => {
+      const user = await requireUser(request, verifier);
+      const input = parseBody(resolveEditRequestSchema, request.body);
+      const { room, request: editRequest, member } = roomManager.resolveEditRequest(
+        request.params.roomId,
+        user.id,
+        request.params.requestId,
+        input.approve,
+      );
+      registry.broadcast(room.roomId, { type: "edit_request", request: { ...editRequest } });
+      if (member) {
+        registry.updateMemberRole(room.roomId, member.userId, member.role);
+        registry.broadcast(room.roomId, { type: "member_update", member: { ...member } });
+      }
+      return { request: editRequest, member };
+    },
+  );
+
+  app.patch<{ Params: { roomId: string; userId: string } }>(
+    "/api/collab/rooms/:roomId/members/:userId",
+    async (request) => {
+      const user = await requireUser(request, verifier);
+      const input = parseBody(memberRoleSchema, request.body);
+      const member = roomManager.setMemberRole(request.params.roomId, user.id, request.params.userId, input.role);
+      registry.updateMemberRole(request.params.roomId, member.userId, member.role);
+      registry.broadcast(request.params.roomId, { type: "member_update", member: { ...member } });
+      return { member };
+    },
+  );
+
+  app.get<{ Params: { roomId: string } }>("/api/collab/rooms/:roomId/chat", async (request) => {
+    const user = await requireUser(request, verifier);
+    const room = roomManager.getRoom(request.params.roomId);
+    if (!room) throw new RoomError(404, "房间不存在");
+    roomManager.requireMember(room, user.id);
+    return { messages: roomManager.listChat(room.roomId) };
   });
 
   app.get<{ Params: { roomId: string } }>("/api/collab/rooms/:roomId/attachments", async (request) => {

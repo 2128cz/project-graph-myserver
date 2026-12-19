@@ -1,0 +1,261 @@
+import crypto from "node:crypto";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { AttachmentStore } from "../attachments/AttachmentStore";
+import type { AuthUser, AuthVerifier } from "../auth/session";
+import { requireUser } from "../collab/httpApp";
+import type { ServerConfig } from "../config";
+import type { PresenceRegistry } from "../presence/PresenceRegistry";
+import type { ReleaseStore } from "../releases/ReleaseStore";
+import type { Room } from "../rooms/Room";
+import type { RoomManager } from "../rooms/RoomManager";
+import { RoomError } from "../rooms/RoomManager";
+import type { StatsCollector } from "../stats/StatsCollector";
+import type { UserStore } from "../users/UserStore";
+import { ADMIN_PAGE_HTML, LANDING_PAGE_HTML } from "../web/pages";
+
+export interface AdminRouteDeps {
+  config: ServerConfig;
+  verifier: AuthVerifier;
+  roomManager: RoomManager;
+  attachmentStore: AttachmentStore;
+  registry: PresenceRegistry;
+  userStore: UserStore;
+  releaseStore: ReleaseStore;
+  stats: StatsCollector;
+}
+
+const resetPasswordSchema = z.object({
+  newPassword: z.string().min(8).max(128).optional(),
+});
+
+const updateUserSchema = z.object({
+  disabled: z.boolean().optional(),
+  role: z.enum(["admin", "user"]).optional(),
+  name: z.string().min(1).max(64).optional(),
+});
+
+const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+
+function generatePassword(): string {
+  let value = "";
+  for (let i = 0; i < 14; i++) value += PASSWORD_ALPHABET[crypto.randomInt(PASSWORD_ALPHABET.length)];
+  return value;
+}
+
+function parseBody<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new RoomError(400, "请求格式不正确");
+  return result.data;
+}
+
+function parseJsonBody(value: unknown): unknown {
+  if (value === undefined || value === null) return {};
+  if (Buffer.isBuffer(value)) {
+    const text = value.toString("utf8").trim();
+    if (!text) return {};
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new RoomError(400, "请求格式不正确");
+    }
+  }
+  if (typeof value === "string") {
+    if (!value.trim()) return {};
+    try {
+      return JSON.parse(value);
+    } catch {
+      throw new RoomError(400, "请求格式不正确");
+    }
+  }
+  return value;
+}
+
+function roomAdminInfo(room: Room, deps: AdminRouteDeps) {
+  const stageBytes = Buffer.byteLength(JSON.stringify(room.data.stage), "utf8");
+  const attachmentBytes = deps.attachmentStore.totalBytes(room.roomId);
+  return {
+    ...room.toSummary(),
+    inviteCode: room.data.inviteCode,
+    ownerName: deps.userStore.getUser(room.data.ownerId)?.name ?? "",
+    onlineCount: deps.registry.onlineCount(room.roomId),
+    stageBytes,
+    attachmentBytes,
+    totalBytes: stageBytes + attachmentBytes,
+    members: room.data.members.map((member) => ({ ...member })),
+    presences: deps.registry.list(room.roomId).map((presence) => ({ ...presence })),
+    editRequests: room.data.editRequests.map((item) => ({ ...item })),
+  };
+}
+
+export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRouteDeps): void {
+  const { config, verifier, roomManager, attachmentStore, registry, userStore, releaseStore, stats } = deps;
+
+  async function requireAdmin(request: FastifyRequest): Promise<AuthUser> {
+    const user = await requireUser(request, verifier);
+    if (!userStore.isAdmin(user.id)) throw new RoomError(403, "需要管理员权限");
+    return user;
+  }
+
+  app.get("/", async (_request, reply) => {
+    reply.type("text/html; charset=utf-8");
+    return LANDING_PAGE_HTML;
+  });
+
+  app.get("/admin", async (_request, reply) => {
+    reply.type("text/html; charset=utf-8");
+    return ADMIN_PAGE_HTML;
+  });
+
+  app.get("/api/public/info", async () => ({
+    name: config.serverName,
+    authMode: config.authMode,
+    localAuthEnabled: config.authMode !== "remote",
+    registrationOpen: config.authMode !== "remote",
+    downloads: releaseStore.list(),
+  }));
+
+  app.get("/api/public/rooms", async () => ({
+    rooms: roomManager.listPublicRooms().map((summary) => ({
+      ...summary,
+      ownerName: userStore.getUser(summary.ownerId)?.name ?? "",
+      onlineCount: registry.onlineCount(summary.roomId),
+    })),
+  }));
+
+  app.get<{ Params: { filename: string } }>("/downloads/:filename", async (request, reply) => {
+    const filename = decodeURIComponent(request.params.filename);
+    const file = releaseStore.read(filename);
+    if (!file) throw new RoomError(404, "文件不存在");
+    reply.header("content-type", "application/octet-stream");
+    reply.header("content-length", String(file.size));
+    reply.header("content-disposition", `attachment; filename="${filename.replace(/"/g, "_")}"`);
+    return reply.send(file.data);
+  });
+
+  app.get("/api/admin/me", async (request) => {
+    const user = await requireAdmin(request);
+    return { user, meta: userStore.getUser(user.id) };
+  });
+
+  app.get("/api/admin/stats", async (request) => {
+    await requireAdmin(request);
+    const rooms = roomManager.listAllRooms().map((room) => roomAdminInfo(room, deps));
+    const traffic = stats.snapshot();
+    const totalRoomBytes = rooms.reduce((sum, room) => sum + room.totalBytes, 0);
+    const totalReleaseBytes = releaseStore.list().reduce((sum, file) => sum + file.size, 0);
+    return {
+      server: {
+        ...traffic,
+        connections: registry.totalConnections() || traffic.connections,
+        roomCount: rooms.length,
+        userCount: userStore.listUsers().length,
+        onlineRooms: rooms.filter((room) => room.onlineCount > 0).length,
+        totalRoomBytes,
+        totalReleaseBytes,
+        totalStorageBytes: totalRoomBytes + totalReleaseBytes,
+        uptimeSec: traffic.uptimeSec,
+      },
+      rooms: rooms.sort((a, b) => b.updatedAt - a.updatedAt),
+    };
+  });
+
+  app.get("/api/admin/rooms", async (request) => {
+    await requireAdmin(request);
+    return { rooms: roomManager.listAllRooms().map((room) => roomAdminInfo(room, deps)) };
+  });
+
+  app.delete<{ Params: { roomId: string } }>("/api/admin/rooms/:roomId", async (request) => {
+    await requireAdmin(request);
+    const room = roomManager.deleteRoom(request.params.roomId);
+    if (!room) throw new RoomError(404, "房间不存在");
+    attachmentStore.deleteRoom(request.params.roomId);
+    registry.broadcast(request.params.roomId, { type: "error", message: "房间已被管理员删除" });
+    registry.closeRoom(request.params.roomId);
+    return { ok: true };
+  });
+
+  app.get("/api/admin/users", async (request) => {
+    await requireAdmin(request);
+    const allRooms = roomManager.listAllRooms();
+    const users = userStore.listUsers().map((meta) => {
+      const rooms = allRooms
+        .filter((room) => room.data.ownerId === meta.userId)
+        .map((room) => roomAdminInfo(room, deps));
+      return {
+        ...meta,
+        localAccount: userStore.hasLocalAccount(meta.userId),
+        roomCount: rooms.length,
+        totalBytes: rooms.reduce((sum, room) => sum + room.totalBytes, 0),
+        rooms: rooms.map((room) => ({
+          roomId: room.roomId,
+          roomCode: room.roomCode,
+          title: room.title,
+          totalBytes: room.totalBytes,
+          listed: room.listed,
+          onlineCount: room.onlineCount,
+          updatedAt: room.updatedAt,
+        })),
+      };
+    });
+    return { users };
+  });
+
+  app.post<{ Params: { userId: string } }>("/api/admin/users/:userId/reset-password", async (request) => {
+    await requireAdmin(request);
+    const input = parseBody(resetPasswordSchema, parseJsonBody(request.body));
+    const generated = !input.newPassword;
+    const password = input.newPassword ?? generatePassword();
+    await userStore.resetLocalPassword(request.params.userId, password);
+    verifier.clear?.();
+    return { ok: true, generated, temporaryPassword: generated ? password : undefined };
+  });
+
+  app.patch<{ Params: { userId: string } }>("/api/admin/users/:userId", async (request) => {
+    await requireAdmin(request);
+    const input = parseBody(updateUserSchema, parseJsonBody(request.body));
+    if (input.disabled === undefined && input.role === undefined && input.name === undefined) {
+      throw new RoomError(400, "没有需要更新的字段");
+    }
+    if (!userStore.getUser(request.params.userId)) throw new RoomError(404, "用户不存在");
+    if (input.name !== undefined) userStore.renameUser(request.params.userId, input.name);
+    if (input.role !== undefined) userStore.setRole(request.params.userId, input.role);
+    if (input.disabled !== undefined) userStore.setDisabled(request.params.userId, input.disabled);
+    verifier.clear?.();
+    return { user: userStore.getUser(request.params.userId) };
+  });
+
+  app.get("/api/admin/releases", async (request) => {
+    await requireAdmin(request);
+    return { releases: releaseStore.list() };
+  });
+
+  app.put<{ Params: { filename: string } }>(
+    "/api/admin/releases/:filename",
+    { bodyLimit: config.maxReleaseBytes + 1024 * 1024 },
+    async (request) => {
+      await requireAdmin(request);
+      const filename = decodeURIComponent(request.params.filename);
+      const raw = request.body;
+      let data: Buffer;
+      if (Buffer.isBuffer(raw)) data = raw;
+      else if (raw instanceof Uint8Array) data = Buffer.from(raw);
+      else if (typeof raw === "string") data = Buffer.from(raw);
+      else throw new RoomError(400, "请以 application/octet-stream 上传文件");
+      if (data.length === 0) throw new RoomError(400, "上传内容为空");
+      if (data.length > config.maxReleaseBytes) throw new RoomError(413, "文件过大");
+      try {
+        return { release: releaseStore.save(filename, data) };
+      } catch (error) {
+        throw new RoomError(400, error instanceof Error ? error.message : "文件名不合法");
+      }
+    },
+  );
+
+  app.delete<{ Params: { filename: string } }>("/api/admin/releases/:filename", async (request) => {
+    await requireAdmin(request);
+    const filename = decodeURIComponent(request.params.filename);
+    if (!releaseStore.delete(filename)) throw new RoomError(404, "文件不存在");
+    return { ok: true };
+  });
+}

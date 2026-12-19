@@ -33,7 +33,9 @@ export function createTestConfig(dataDir: string, overrides: Partial<ServerConfi
     collabPort: 0,
     dataDir,
     dbPath: path.join(dataDir, "auth.sqlite"),
+    metaDbPath: path.join(dataDir, "server.sqlite"),
     maxAttachmentBytes: 1024 * 1024,
+    maxReleaseBytes: 4 * 1024 * 1024,
     heartbeatTimeoutMs: 60_000,
     authMode: "local",
     authVerifyUrl: null,
@@ -47,6 +49,7 @@ export function createTestConfig(dataDir: string, overrides: Partial<ServerConfi
       "http://tauri.localhost",
       "https://tauri.localhost",
     ],
+    serverName: "Project Graph 协作服务器",
     ...overrides,
   };
 }

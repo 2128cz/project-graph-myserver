@@ -1,8 +1,9 @@
 import { z } from "zod";
-import type { CollabMember, CollabRole, ProjectReferences } from "../rooms/Room";
+import type { ChatMessage } from "../rooms/ChatStore";
+import type { CollabMember, CollabRole, EditRequest, ProjectReferences, RoomSummary } from "../rooms/Room";
 import type { StageMapDoc } from "../rooms/stageMap";
 
-export type { CollabMember, CollabRole, ProjectReferences };
+export type { ChatMessage, CollabMember, CollabRole, EditRequest, ProjectReferences, RoomSummary };
 
 export interface CollabPresence {
   sessionId: string;
@@ -19,6 +20,9 @@ export type ClientToServerMessage =
   | { type: "op"; baseVersion: number; delta: unknown; opId: string }
   | { type: "cursor"; x: number | null; y: number | null }
   | { type: "cursor_chat"; x: number | null; y: number | null; text: string }
+  | { type: "viewport"; x: number; y: number; scale: number }
+  | { type: "chat"; text: string }
+  | { type: "view_invite"; targetSessionId?: string | null }
   | { type: "ping" };
 
 export type ServerToClientMessage =
@@ -32,6 +36,9 @@ export type ServerToClientMessage =
       members: CollabMember[];
       presences: CollabPresence[];
       you: CollabPresence;
+      room: RoomSummary;
+      editRequests: EditRequest[];
+      chatHistory: ChatMessage[];
     }
   | { type: "op"; version: number; delta: unknown; from: string; opId: string }
   | {
@@ -46,6 +53,13 @@ export type ServerToClientMessage =
   | { type: "presence"; event: "join" | "leave"; presence: CollabPresence }
   | { type: "cursor"; sessionId: string; x: number | null; y: number | null }
   | { type: "cursor_chat"; sessionId: string; x: number | null; y: number | null; text: string }
+  | { type: "viewport"; sessionId: string; x: number; y: number; scale: number }
+  | { type: "chat"; message: ChatMessage }
+  | { type: "view_invite"; sessionId: string; targetSessionId?: string | null }
+  | { type: "member_update"; member: CollabMember }
+  | { type: "edit_request"; request: EditRequest }
+  | { type: "room_update"; room: RoomSummary }
+  | { type: "member"; event: "join" | "leave" | "role"; member: CollabMember }
   | { type: "attachment"; attachmentId: string; contentType: string }
   | { type: "error"; message: string }
   | { type: "pong" }
@@ -68,6 +82,17 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     x: coordinateSchema,
     y: coordinateSchema,
     text: z.string().max(10_000),
+  }),
+  z.object({
+    type: z.literal("viewport"),
+    x: z.number().finite(),
+    y: z.number().finite(),
+    scale: z.number().finite().positive().max(100_000),
+  }),
+  z.object({ type: z.literal("chat"), text: z.string().min(1).max(4000) }),
+  z.object({
+    type: z.literal("view_invite"),
+    targetSessionId: z.string().min(1).max(128).nullish(),
   }),
   z.object({ type: z.literal("ping") }),
 ]);

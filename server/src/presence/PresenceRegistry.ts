@@ -1,10 +1,11 @@
-import type { CollabPresence, ServerToClientMessage } from "../collab/protocol";
+import type { CollabPresence, CollabRole, ServerToClientMessage } from "../collab/protocol";
 
 export interface PresenceConnection {
   readonly sessionId: string;
   readonly presence: CollabPresence;
   send(message: ServerToClientMessage): void;
   sendRaw(data: string): void;
+  disconnect?(): void;
 }
 
 const PRESENCE_COLORS = [
@@ -72,6 +73,35 @@ export class PresenceRegistry {
 
   connections(roomId: string): PresenceConnection[] {
     return [...this.roomMap(roomId).values()];
+  }
+
+  onlineCount(roomId: string): number {
+    return this.rooms.get(roomId)?.size ?? 0;
+  }
+
+  totalConnections(): number {
+    let total = 0;
+    for (const map of this.rooms.values()) total += map.size;
+    return total;
+  }
+
+  updateMemberRole(roomId: string, userId: string, role: CollabRole): void {
+    const map = this.rooms.get(roomId);
+    if (!map) return;
+    for (const conn of map.values()) {
+      if (conn.presence.userId === userId) {
+        conn.presence.role = role;
+      }
+    }
+  }
+
+  closeRoom(roomId: string): void {
+    const map = this.rooms.get(roomId);
+    if (!map) return;
+    const conns = [...map.values()];
+    map.clear();
+    this.rooms.delete(roomId);
+    for (const conn of conns) conn.disconnect?.();
   }
 
   broadcast(roomId: string, message: ServerToClientMessage, exceptSessionId?: string): void {

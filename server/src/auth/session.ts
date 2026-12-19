@@ -1,4 +1,5 @@
 import type { ServerConfig } from "../config";
+import type { UserStore } from "../users/UserStore";
 import type { AuthInstance } from "./betterAuth";
 
 export interface AuthUser {
@@ -9,6 +10,7 @@ export interface AuthUser {
 
 export interface AuthVerifier {
   verify(token: string): Promise<AuthUser | null>;
+  clear?(): void;
 }
 
 function toAuthUser(value: { id?: unknown; email?: unknown; name?: unknown } | null | undefined): AuthUser | null {
@@ -26,7 +28,7 @@ export function createLocalVerifier(auth: AuthInstance): AuthVerifier {
       if (!token) return null;
       try {
         const session = await auth.api.getSession({
-          headers: new Headers({ authorization: `Bearer ${token}` }),
+          headers: new Headers({ authorization: "Bearer " + token }),
         });
         return toAuthUser(session?.user);
       } catch {
@@ -37,13 +39,13 @@ export function createLocalVerifier(auth: AuthInstance): AuthVerifier {
 }
 
 export function createRemoteVerifier(baseUrl: string): AuthVerifier {
-  const verifyUrl = `${baseUrl.replace(/\/+$/, "")}/api/auth/get-session`;
+  const verifyUrl = baseUrl.replace(/\/+$/, "") + "/api/auth/get-session";
   return {
     async verify(token: string): Promise<AuthUser | null> {
       if (!token) return null;
       try {
         const response = await fetch(verifyUrl, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: "Bearer " + token },
         });
         if (!response.ok) return null;
         const body = (await response.json()) as { user?: { id?: unknown; email?: unknown; name?: unknown } } | null;
@@ -55,17 +57,45 @@ export function createRemoteVerifier(baseUrl: string): AuthVerifier {
   };
 }
 
+function createHybridVerifier(local: AuthVerifier, remote: AuthVerifier): AuthVerifier {
+  return {
+    async verify(token: string): Promise<AuthUser | null> {
+      const localUser = await local.verify(token);
+      if (localUser) return localUser;
+      return remote.verify(token);
+    },
+  };
+}
+
 export function createAuthVerifier(config: ServerConfig, auth?: AuthInstance): AuthVerifier {
   if (config.authMode === "remote") {
-    if (!config.authVerifyUrl) {
-      throw new Error("AUTH_MODE=remote 需要配置 AUTH_VERIFY_URL");
-    }
+    if (!config.authVerifyUrl) throw new Error("AUTH_MODE=remote 需要配置 AUTH_VERIFY_URL");
     return createRemoteVerifier(config.authVerifyUrl);
   }
-  if (!auth) {
-    throw new Error("本地认证模式缺少 better-auth 实例");
+  if (!auth) throw new Error("本地认证模式缺少 better-auth 实例");
+  const local = createLocalVerifier(auth);
+  if (config.authMode === "hybrid") {
+    if (!config.authVerifyUrl) {
+      return local;
+    }
+    return createHybridVerifier(local, createRemoteVerifier(config.authVerifyUrl));
   }
-  return createLocalVerifier(auth);
+  return local;
+}
+
+export function withUserStore(verifier: AuthVerifier, userStore: UserStore): AuthVerifier {
+  return {
+    async verify(token: string): Promise<AuthUser | null> {
+      const user = await verifier.verify(token);
+      if (!user) return null;
+      const meta = userStore.ensureUser(user);
+      if (meta.disabled) return null;
+      return user;
+    },
+    clear() {
+      verifier.clear?.();
+    },
+  };
 }
 
 const CACHE_TTL_MS = 30_000;
@@ -85,6 +115,9 @@ export function withVerifierCache(verifier: AuthVerifier): AuthVerifier {
         cache.delete(token);
       }
       return user;
+    },
+    clear() {
+      cache.clear();
     },
   };
 }

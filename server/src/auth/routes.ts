@@ -1,14 +1,20 @@
 import type { FastifyInstance } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
 import type { ServerConfig } from "../config";
+import type { UserStore } from "../users/UserStore";
 import type { AuthInstance } from "./betterAuth";
 
-export function registerAuthRoutes(app: FastifyInstance, config: ServerConfig, auth: AuthInstance): void {
+export function registerAuthRoutes(
+  app: FastifyInstance,
+  _config: ServerConfig,
+  auth: AuthInstance,
+  userStore?: UserStore,
+): void {
   app.route({
     method: ["GET", "POST"],
     url: "/api/auth/*",
     async handler(request, reply) {
-      const url = new URL(request.url, `http://${request.headers.host ?? "localhost"}`);
+      const url = new URL(request.url, "http://" + (request.headers.host ?? "localhost"));
       const headers = new Headers(fromNodeHeaders(request.headers));
       headers.delete("content-length");
       let body: string | undefined;
@@ -31,6 +37,26 @@ export function registerAuthRoutes(app: FastifyInstance, config: ServerConfig, a
         reply.header("set-cookie", cookies);
       }
       const text = await response.text();
+      if (
+        response.ok &&
+        request.method === "POST" &&
+        url.pathname === "/api/auth/sign-up/email" &&
+        userStore &&
+        text
+      ) {
+        try {
+          const parsed = JSON.parse(text) as { user?: { id?: string; email?: string; name?: string } };
+          if (parsed.user?.id && parsed.user.email) {
+            userStore.registerLocalUser({
+              id: parsed.user.id,
+              email: parsed.user.email,
+              name: parsed.user.name ?? "",
+            });
+          }
+        } catch {
+          // 响应不是 JSON 时跳过元数据同步，登录后会由 verifier 补齐
+        }
+      }
       return reply.send(text || null);
     },
   });
@@ -54,11 +80,12 @@ export const REGISTER_PAGE_HTML = `<!doctype html>
   input { width: 100%; box-sizing: border-box; padding: 8px; font-size: 14px; }
   button { margin-top: 16px; width: 100%; padding: 10px; font-size: 14px; cursor: pointer; }
   #result { margin-top: 16px; font-size: 14px; white-space: pre-wrap; }
+  a { color: #2563eb; }
 </style>
 </head>
 <body>
   <h1>Project Graph 账号注册</h1>
-  <p>注册完成后请回到 Project Graph 桌面端的「设置 → 账户」使用邮箱和密码登录。</p>
+  <p>第一个在本服务器注册的账号将自动成为管理员。注册完成后请回到 Project Graph 桌面端的「设置 → 账户」使用邮箱和密码登录。</p>
   <form id="form">
     <label for="name">昵称</label>
     <input id="name" name="name" required maxlength="64" />
@@ -69,6 +96,7 @@ export const REGISTER_PAGE_HTML = `<!doctype html>
     <button type="submit">注册</button>
   </form>
   <div id="result" role="status"></div>
+  <p><a href="/">返回首页</a> · <a href="/admin">管理后台</a></p>
   <script>
     (function () {
       var form = document.getElementById("form");
@@ -88,7 +116,7 @@ export const REGISTER_PAGE_HTML = `<!doctype html>
           });
           var text = await response.text();
           if (response.ok) {
-            result.textContent = "注册成功，请回到 Project Graph 桌面端登录。";
+            result.textContent = "注册成功，请回到 Project Graph 桌面端登录，或前往 /admin 登录管理后台。";
             form.reset();
           } else {
             result.textContent = "注册失败：" + text;

@@ -1,0 +1,9 @@
+.git
+node_modules
+server/node_modules
+server/data
+data
+*.sqlite
+*.sqlite-*
+*.log
+.DS_Store

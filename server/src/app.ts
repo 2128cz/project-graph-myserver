@@ -1,15 +1,20 @@
 import type { AddressInfo } from "node:net";
 import Fastify, { type FastifyInstance } from "fastify";
+import { registerAdminAndPublicRoutes } from "./admin/routes";
+import { AttachmentStore } from "./attachments/AttachmentStore";
 import { createAuth, type AuthInstance } from "./auth/betterAuth";
 import { registerAuthRoutes } from "./auth/routes";
-import { createAuthVerifier, withVerifierCache, type AuthVerifier } from "./auth/session";
-import { AttachmentStore } from "./attachments/AttachmentStore";
+import { createAuthVerifier, withUserStore, withVerifierCache, type AuthVerifier } from "./auth/session";
 import { registerCloudRoutes } from "./cloud";
 import { buildCollabApp } from "./collab/httpApp";
 import { attachCollabWs } from "./collab/wsServer";
 import type { ServerConfig } from "./config";
 import { PresenceRegistry } from "./presence/PresenceRegistry";
+import { ReleaseStore } from "./releases/ReleaseStore";
+import { RoomError } from "./rooms/RoomManager";
 import { RoomManager } from "./rooms/RoomManager";
+import { StatsCollector } from "./stats/StatsCollector";
+import { UserStore } from "./users/UserStore";
 
 export interface RunningServer {
   config: ServerConfig;
@@ -19,6 +24,9 @@ export interface RunningServer {
   attachmentStore: AttachmentStore;
   registry: PresenceRegistry;
   verifier: AuthVerifier;
+  userStore: UserStore;
+  releaseStore: ReleaseStore;
+  stats: StatsCollector;
   close(): Promise<void>;
 }
 
@@ -27,45 +35,67 @@ function apiBaseUrl(config: ServerConfig, port: number): string {
   return `http://${host}:${port}`;
 }
 
-function buildApiApp(config: ServerConfig, auth: AuthInstance | undefined): FastifyInstance {
-  const app = Fastify({ logger: false });
-  app.setErrorHandler((error, request, reply) => {
-    request.log.error(error);
-    const statusCode = (error as { statusCode?: number }).statusCode;
-    if (statusCode && statusCode >= 400 && statusCode < 500) {
-      return reply.status(statusCode).send({ error: (error as Error).message || "请求错误" });
-    }
-    return reply.status(500).send({ error: "服务器内部错误" });
-  });
-  app.get("/health", async () => ({ ok: true }));
-  if (auth) {
-    registerAuthRoutes(app, config, auth);
-  }
-  registerCloudRoutes(app);
-  return app;
-}
-
 export async function startServer(config: ServerConfig): Promise<RunningServer> {
   const roomManager = new RoomManager(config.dataDir);
   const attachmentStore = new AttachmentStore(config.dataDir);
   const registry = new PresenceRegistry();
+  const stats = new StatsCollector();
+  const releaseStore = new ReleaseStore(config.dataDir);
 
   let auth: AuthInstance | undefined;
-  let db: ReturnType<typeof createAuth>["db"] | undefined;
-  if (config.authMode === "local") {
+  let authDb: ReturnType<typeof createAuth>["db"] | undefined;
+  if (config.authMode !== "remote") {
     const created = createAuth(config);
     auth = created.auth;
-    db = created.db;
+    authDb = created.db;
   }
-  const verifier = withVerifierCache(createAuthVerifier(config, auth));
+  const userStore = new UserStore(config.metaDbPath, authDb);
 
-  const apiApp = buildApiApp(config, auth);
+  const baseVerifier = withUserStore(createAuthVerifier(config, auth), userStore);
+  const verifier = withVerifierCache(baseVerifier);
+
+  const apiApp = Fastify({ logger: false, bodyLimit: config.maxReleaseBytes + 1024 * 1024 });
+  apiApp.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => {
+    done(null, body);
+  });
+  apiApp.setErrorHandler((error, request, reply) => {
+    if (error instanceof RoomError) {
+      return reply.status(error.status).send({ error: error.message });
+    }
+    const statusCode = (error as { statusCode?: number }).statusCode;
+    if (statusCode === 413) {
+      return reply.status(413).send({ error: "文件过大" });
+    }
+    if (statusCode && statusCode >= 400 && statusCode < 500) {
+      return reply.status(statusCode).send({ error: (error as Error).message || "请求错误" });
+    }
+    request.log.error(error);
+    return reply.status(500).send({ error: "服务器内部错误" });
+  });
+  apiApp.get("/health", async () => ({ ok: true }));
+  if (auth) {
+    registerAuthRoutes(apiApp, config, auth, userStore);
+  }
+  registerCloudRoutes(apiApp);
+  registerAdminAndPublicRoutes(apiApp, {
+    config,
+    verifier,
+    roomManager,
+    attachmentStore,
+    registry,
+    userStore,
+    releaseStore,
+    stats,
+  });
+
   const collabApp = buildCollabApp({
     config,
     verifier,
     roomManager,
     attachmentStore,
     registry,
+    userStore,
+    stats,
   });
 
   await apiApp.listen({ port: config.apiPort, host: config.host });
@@ -73,7 +103,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
   const apiPort = (apiApp.server.address() as AddressInfo).port;
   const collabPort = (collabApp.server.address() as AddressInfo).port;
-  const closeWs = attachCollabWs(collabApp.server, { config, verifier, roomManager, registry });
+  const closeWs = attachCollabWs(collabApp.server, { config, verifier, roomManager, registry, stats });
 
   let closed = false;
   return {
@@ -84,13 +114,17 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     attachmentStore,
     registry,
     verifier,
+    userStore,
+    releaseStore,
+    stats,
     async close() {
       if (closed) return;
       closed = true;
       closeWs();
       await apiApp.close();
       await collabApp.close();
-      db?.close();
+      userStore.close();
+      authDb?.close();
     },
   };
 }

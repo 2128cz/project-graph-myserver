@@ -1,0 +1,20 @@
+services:
+  project-graph-server:
+    build: .
+    image: project-graph-myserver:latest
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+      - "3100:3100"
+    environment:
+      DATA_DIR: /data
+      HOST: 0.0.0.0
+      API_PORT: "3000"
+      COLLAB_PORT: "3100"
+      AUTH_MODE: hybrid
+      AUTH_BASE_URL: http://192.168.0.36:3000
+      AUTH_VERIFY_URL: https://hub.graphif.dev
+      AUTH_SECRET: please-change-this-to-a-long-random-secret
+      SERVER_NAME: Project Graph 协作服务器
+    volumes:
+      - ./data:/data

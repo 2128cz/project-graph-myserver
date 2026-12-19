@@ -34,7 +34,7 @@ export class AttachmentStore {
 
   private metaPath(roomId: string, attachmentId: string): string {
     this.checkId(attachmentId);
-    return path.join(this.roomDir(roomId), `${attachmentId}.meta.json`);
+    return path.join(this.roomDir(roomId), attachmentId + ".meta.json");
   }
 
   save(roomId: string, attachmentId: string, data: Buffer, contentType: string): AttachmentMeta {
@@ -67,6 +67,44 @@ export class AttachmentStore {
       }
     }
     return result;
+  }
+
+  totalBytes(roomId: string): number {
+    let dir: string;
+    try {
+      dir = this.roomDir(roomId);
+    } catch {
+      return 0;
+    }
+    if (!fs.existsSync(dir)) return 0;
+    let total = 0;
+    for (const file of fs.readdirSync(dir)) {
+      if (file.endsWith(".meta.json")) continue;
+      try {
+        total += fs.statSync(path.join(dir, file)).size;
+      } catch {
+        continue;
+      }
+    }
+    return total;
+  }
+
+  totalAllBytes(): number {
+    let total = 0;
+    for (const entry of fs.readdirSync(this.rootDir)) {
+      total += this.totalBytes(entry);
+    }
+    return total;
+  }
+
+  deleteRoom(roomId: string): void {
+    let dir: string;
+    try {
+      dir = this.roomDir(roomId);
+    } catch {
+      return;
+    }
+    if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
   }
 
   read(roomId: string, attachmentId: string): { data: Buffer; contentType: string } | null {

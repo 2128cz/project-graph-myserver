@@ -6,6 +6,7 @@ import type { AuthUser, AuthVerifier } from "../auth/session";
 import type { ServerConfig } from "../config";
 import type { PresenceConnection, PresenceRegistry } from "../presence/PresenceRegistry";
 import type { RoomManager } from "../rooms/RoomManager";
+import type { StatsCollector } from "../stats/StatsCollector";
 import { clientMessageSchema, type CollabPresence, type ServerToClientMessage } from "./protocol";
 
 export interface CollabWsDeps {
@@ -13,6 +14,7 @@ export interface CollabWsDeps {
   verifier: AuthVerifier;
   roomManager: RoomManager;
   registry: PresenceRegistry;
+  stats: StatsCollector;
 }
 
 class WsConnection implements PresenceConnection {
@@ -22,7 +24,10 @@ class WsConnection implements PresenceConnection {
   roomId: string | null = null;
   lastActiveAt = Date.now();
 
-  constructor(readonly ws: WebSocket) {}
+  constructor(
+    readonly ws: WebSocket,
+    private readonly stats: StatsCollector,
+  ) {}
 
   send(message: ServerToClientMessage): void {
     this.sendRaw(JSON.stringify(message));
@@ -30,8 +35,13 @@ class WsConnection implements PresenceConnection {
 
   sendRaw(data: string): void {
     if (this.ws.readyState === WebSocket.OPEN) {
+      this.stats.recordBytesOut(Buffer.byteLength(data));
       this.ws.send(data);
     }
+  }
+
+  disconnect(): void {
+    this.ws.close(4004, "room closed");
   }
 }
 
@@ -43,7 +53,7 @@ function rawDataToString(data: RawData): string {
 }
 
 export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
-  const { config, verifier, roomManager, registry } = deps;
+  const { config, verifier, roomManager, registry, stats } = deps;
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: Math.max(64 * 1024 * 1024, config.maxAttachmentBytes),
@@ -131,6 +141,9 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
           members: room.data.members.map((item) => ({ ...item })),
           presences: registry.list(room.roomId),
           you: { ...conn.presence },
+          room: room.toSummary(),
+          editRequests: room.data.editRequests.map((item) => ({ ...item })),
+          chatHistory: roomManager.listChat(room.roomId),
         });
         return;
       }
@@ -141,6 +154,7 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
         }
         const result = roomManager.applyOp(conn.roomId, conn.user.id, msg.baseVersion, msg.delta);
         if (result.ok) {
+          stats.recordOp();
           registry.broadcast(conn.roomId, {
             type: "op",
             version: result.version,
@@ -184,6 +198,40 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
         );
         return;
       }
+      case "viewport": {
+        if (!conn.roomId) return;
+        registry.broadcast(
+          conn.roomId,
+          { type: "viewport", sessionId: conn.sessionId, x: msg.x, y: msg.y, scale: msg.scale },
+          conn.sessionId,
+        );
+        return;
+      }
+      case "chat": {
+        if (!conn.roomId) return;
+        const text = msg.text.trim().slice(0, 2000);
+        if (!text) return;
+        const message = {
+          id: crypto.randomUUID(),
+          sessionId: conn.sessionId,
+          userId: conn.presence.userId,
+          name: conn.presence.name || conn.presence.email,
+          text,
+          createdAt: Date.now(),
+        };
+        roomManager.appendChat(conn.roomId, message);
+        registry.broadcast(conn.roomId, { type: "chat", message });
+        return;
+      }
+      case "view_invite": {
+        if (!conn.roomId) return;
+        registry.broadcast(
+          conn.roomId,
+          { type: "view_invite", sessionId: conn.sessionId, targetSessionId: msg.targetSessionId ?? null },
+          conn.sessionId,
+        );
+        return;
+      }
       case "ping": {
         conn.send({ type: "pong" });
         return;
@@ -192,12 +240,14 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
   }
 
   function onConnection(ws: WebSocket): void {
-    const conn = new WsConnection(ws);
+    const conn = new WsConnection(ws, stats);
     connections.add(conn);
+    stats.recordConnection(1);
     let chain: Promise<void> = Promise.resolve();
 
     ws.on("message", (data) => {
       const text = rawDataToString(data);
+      stats.recordBytesIn(Buffer.byteLength(text));
       chain = chain
         .then(() => handleClientMessage(conn, text))
         .catch((error) => {
@@ -208,6 +258,7 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
     ws.on("close", () => {
       leaveCurrentRoom(conn);
       connections.delete(conn);
+      stats.recordConnection(-1);
     });
     ws.on("error", (error) => {
       console.error("[ws] socket error", error);

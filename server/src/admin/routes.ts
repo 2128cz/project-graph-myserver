@@ -44,6 +44,8 @@ const updateOwnRoomSchema = z.object({
   listed: z.boolean().optional(),
 });
 
+const transferOwnerSchema = z.object({ userId: z.string().min(1).max(128) });
+
 const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
 function generatePassword(): string {
@@ -196,6 +198,34 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
   app.get("/api/admin/rooms", async (request) => {
     await requireAdmin(request);
     return { rooms: roomManager.listAllRooms().map((room) => roomAdminInfo(room, deps)) };
+  });
+
+  app.post<{ Params: { roomId: string } }>("/api/admin/rooms/:roomId/owner", async (request) => {
+    await requireAdmin(request);
+    const input = parseBody(transferOwnerSchema, parseJsonBody(request.body));
+    const target = userStore.getUser(input.userId);
+    if (!target) throw new RoomError(404, "目标用户不存在");
+    const before = roomManager.getRoom(request.params.roomId);
+    const oldOwnerId = before?.data.ownerId;
+    const room = roomManager.transferOwner(request.params.roomId, {
+      id: target.userId,
+      name: target.name,
+      email: target.email,
+    });
+    if (oldOwnerId && oldOwnerId !== target.userId) {
+      const oldOwner = room.findMember(oldOwnerId);
+      if (oldOwner) {
+        registry.updateMemberRole(room.roomId, oldOwner.userId, oldOwner.role);
+        registry.broadcast(room.roomId, { type: "member_update", member: { ...oldOwner } });
+      }
+    }
+    const newOwner = room.findMember(target.userId);
+    if (newOwner) {
+      registry.updateMemberRole(room.roomId, newOwner.userId, newOwner.role);
+      registry.broadcast(room.roomId, { type: "member_update", member: { ...newOwner } });
+    }
+    registry.broadcast(room.roomId, { type: "room_update", room: room.toSummary() });
+    return roomAdminInfo(room, deps);
   });
 
   app.delete<{ Params: { roomId: string } }>("/api/admin/rooms/:roomId", async (request) => {

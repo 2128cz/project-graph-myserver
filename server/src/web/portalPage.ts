@@ -253,6 +253,8 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
 <script>
 (function () {
   var TOKEN_KEY = "pg_user_token";
+  var ADMIN_STATS_REFRESH_MS = 10000;
+  var adminStatsRefreshing = false;
   var initialRoute = location.pathname === "/admin" ? "admin" : location.pathname === "/register" ? "register" : "portal";
   var state = {
     me: null,
@@ -498,6 +500,33 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         state.me = null;
         showAuth("login");
       }
+    }
+  }
+  async function refreshAdminStatsSilently() {
+    if (adminStatsRefreshing || !token() || !state.isAdmin || state.view !== "admin" || state.admin.tab !== "overview" || document.hidden) return;
+    adminStatsRefreshing = true;
+    try {
+      var stats = await api("/api/admin/stats");
+      if (!state.isAdmin) return;
+      state.admin.stats = stats;
+      state.admin.loaded = true;
+      if (state.view === "admin" && state.admin.tab === "overview") renderAdminOverview();
+    } catch (error) {
+      if (error.status === 401) {
+        handleAuthExpired();
+        flash("登录已过期，请重新登录。", true);
+        return;
+      }
+      if (error.status === 403) {
+        state.isAdmin = false;
+        state.isSuperAdmin = false;
+        if (location.pathname === "/admin") history.replaceState(null, "", "/");
+        showPortal();
+        flash("当前账号没有管理员权限，已进入我的画布。", true);
+        return;
+      }
+    } finally {
+      adminStatsRefreshing = false;
     }
   }
   async function downloadBackup(roomId, backupId) {
@@ -822,6 +851,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         '<span class="pill">' + esc(policyLabel(room.editPolicy)) + "</span></div></div></td>" +
         '<td><div class="cell-stack"><span class="cell-line">' + esc(room.roomCode) + '</span><span class="cell-muted">邀请码：' + esc(room.inviteCode || "—") + "</span></div></td>" +
         '<td><div class="cell-stack"><span class="cell-line">' + esc(room.ownerName || "—") +
+        (!room.ownerName ? '<span class="pill warn">可能无主</span>' : "") +
         '</span><span class="cell-muted cell-ellipsis" title="' + esc(room.ownerId || "") + '">' + esc(room.ownerId || "") + "</span></div></td>" +
         '<td><div class="cell-stack"><span class="cell-line">v' + room.version + '</span><span class="cell-muted">更新：' + formatTime(room.updatedAt) + "</span></div></td>" +
         '<td><div class="cell-stack">' +
@@ -834,7 +864,10 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         '<td><div class="cell-stack">' + (requests.length === 0 ? '<span class="cell-muted">无</span>' : requests.map(function (request) {
           return '<div class="cell-line">' + esc(request.name || request.email) + (request.message ? "：" + esc(request.message) : "") + "</div>";
         }).join("")) + "</div></td>" +
-        '<td><button class="small danger" data-action="delete-room" data-room-id="' + esc(room.roomId) + '" data-title="' + esc(room.title) + '">删除画布</button></td></tr>';
+        '<td><div class="actions" style="margin-top:0">' +
+        '<button class="small" data-action="transfer-owner" data-room-id="' + esc(room.roomId) + '" data-title="' + esc(room.title) + '">转移房主</button>' +
+        '<button class="small danger" data-action="delete-room" data-room-id="' + esc(room.roomId) + '" data-title="' + esc(room.title) + '">删除画布</button>' +
+        "</div></td></tr>";
     });
     html += "</tbody></table></div></div>";
     document.getElementById("adminContent").innerHTML = html;
@@ -950,6 +983,25 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         if (!confirm("确定删除画布「" + title + "」吗？该操作不可恢复，将清理房间数据、聊天、附件与备份。")) return;
         await api("/api/admin/rooms/" + encodeURIComponent(roomId), { method: "DELETE" });
         await loadAdminAll();
+      } else if (action === "transfer-owner") {
+        var transferRoomId = target.getAttribute("data-room-id");
+        var transferTitle = target.getAttribute("data-title");
+        var candidates = (state.admin.users || []).map(function (u) {
+          return (u.name || u.email) + " (" + u.email + ") [" + u.userId + "]";
+        }).join("\\n");
+        var input = prompt("将画布「" + transferTitle + "」转移给用户：\\n请输入 userId 或邮箱。\\n\\n可选用户：\\n" + candidates, "");
+        if (!input) return;
+        var query = String(input).trim().toLowerCase();
+        var matched = (state.admin.users || []).find(function (u) {
+          return u.userId === input.trim() || String(u.email || "").toLowerCase() === query;
+        });
+        var targetUserId = matched ? matched.userId : input.trim();
+        await api("/api/admin/rooms/" + encodeURIComponent(transferRoomId) + "/owner", {
+          method: "POST",
+          body: { userId: targetUserId }
+        });
+        await loadAdminAll();
+        alert("房主已转移。");
       } else if (action === "reset-password") {
         var userId = target.getAttribute("data-user-id");
         var newPassword = prompt("输入新密码（至少 8 位），留空则自动生成临时密码：");
@@ -1076,7 +1128,10 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     button.addEventListener("click", function () {
       state.admin.tab = button.getAttribute("data-admin-tab");
       if (!state.admin.loaded) loadAdminAll();
-      else renderAdmin();
+      else {
+        renderAdmin();
+        if (state.admin.tab === "overview") refreshAdminStatsSilently();
+      }
     });
   });
   document.getElementById("refreshBtn").addEventListener("click", async function () {
@@ -1090,6 +1145,9 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     }
   });
   document.getElementById("adminRefreshBtn").addEventListener("click", function () { loadAdminAll(); });
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) refreshAdminStatsSilently();
+  });
 
   (async function init() {
     renderTopActions();
@@ -1107,6 +1165,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       showAuth(state.authMode);
     }
     setInterval(refreshRoomsSilently, 15000);
+    setInterval(refreshAdminStatsSilently, ADMIN_STATS_REFRESH_MS);
   })();
 
 

@@ -72,7 +72,11 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
       sessionId: conn.sessionId,
     });
     conn.roomId = null;
+    const released = roomManager.locks.releaseSession(roomId, conn.sessionId);
     registry.remove(roomId, conn.sessionId);
+    if (released) {
+      registry.broadcast(roomId, { type: "lock_changed", locks: roomManager.locks.list(roomId) });
+    }
     conn.sessionId = "";
   }
 
@@ -170,6 +174,7 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
           room: room.toSummary(),
           editRequests: room.data.editRequests.map((item) => ({ ...item })),
           chatHistory: roomManager.listChat(room.roomId),
+          locks: roomManager.locks.list(room.roomId),
         });
         return;
       }
@@ -178,7 +183,14 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
           sendError(conn, "尚未加入房间");
           return;
         }
-        const result = roomManager.applyOp(conn.roomId, conn.user.id, msg.baseVersion, msg.delta);
+        const result = roomManager.applyOp(
+          conn.roomId,
+          conn.user.id,
+          msg.baseVersion,
+          msg.delta,
+          conn.sessionId,
+          msg.opId,
+        );
         if (result.ok) {
           stats.recordOp();
           logger.info("ws", "同步提交", {
@@ -211,6 +223,7 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
             baseVersion: msg.baseVersion,
             serverVersion: result.serverVersion,
             reason: result.reason,
+            reasonKind: "conflict",
             stage: result.snapshot.stage,
             tags: result.snapshot.tags,
             references: result.snapshot.references,
@@ -221,7 +234,50 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
             baseVersion: msg.baseVersion,
             serverVersion: result.serverVersion,
             reason: result.reason,
+            reasonKind: result.kind === "locked" ? "locked" : "rejected",
+            locks: result.kind === "locked" ? result.locks : undefined,
           });
+        }
+        return;
+      }
+      case "lock_acquire": {
+        if (!conn.user || !conn.roomId || !conn.sessionId) {
+          sendError(conn, "尚未加入房间");
+          return;
+        }
+        if (conn.presence.role === "viewer") {
+          conn.send({ type: "lock_result", requestId: msg.requestId, granted: [], denied: [] });
+          return;
+        }
+        const result = roomManager.locks.acquire(
+          conn.roomId,
+          {
+            sessionId: conn.sessionId,
+            userId: conn.user.id,
+            name: conn.presence.name || conn.user.name,
+            color: conn.presence.color,
+          },
+          msg.objectIds,
+        );
+        conn.send({ type: "lock_result", requestId: msg.requestId, granted: result.granted, denied: result.denied });
+        if (result.granted.length > 0) {
+          registry.broadcast(conn.roomId, { type: "lock_changed", locks: roomManager.locks.list(conn.roomId) });
+        }
+        return;
+      }
+      case "lock_renew": {
+        if (!conn.user || !conn.roomId || !conn.sessionId) return;
+        const renewed = roomManager.locks.renew(conn.roomId, conn.sessionId, msg.objectIds);
+        if (renewed.length > 0) {
+          registry.broadcast(conn.roomId, { type: "lock_changed", locks: roomManager.locks.list(conn.roomId) });
+        }
+        return;
+      }
+      case "lock_release": {
+        if (!conn.user || !conn.roomId || !conn.sessionId) return;
+        const released = roomManager.locks.release(conn.roomId, conn.sessionId, msg.objectIds);
+        if (released) {
+          registry.broadcast(conn.roomId, { type: "lock_changed", locks: roomManager.locks.list(conn.roomId) });
         }
         return;
       }
@@ -346,6 +402,9 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
       if (now - conn.lastActiveAt > config.heartbeatTimeoutMs) {
         conn.ws.close(4000, "heartbeat timeout");
       }
+    }
+    for (const roomId of roomManager.locks.prune(now)) {
+      registry.broadcast(roomId, { type: "lock_changed", locks: roomManager.locks.list(roomId, now) });
     }
   }, sweepIntervalMs);
 

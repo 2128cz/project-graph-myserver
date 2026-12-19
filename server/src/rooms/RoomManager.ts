@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { AuthUser } from "../auth/session";
+import { logger } from "../logger";
 import { ensureDir, readJsonFile, writeJsonFileAtomic } from "../storage/jsonStore";
+import { ElementLockManager, type LockDenied } from "./ElementLockManager";
 import { ChatStore, type ChatMessage } from "./ChatStore";
 import {
   Room,
@@ -18,7 +20,47 @@ import {
   type RoomSummary,
 } from "./Room";
 import { hashRoomPassword, verifyRoomPassword } from "./roomPassword";
-import { isStageMapDoc, isValidDelta, patchStageMap, type StageMapDoc } from "./stageMap";
+import { diffStageMap, isStageMapDoc, isValidDelta, patchStageMap, type StageMapDoc } from "./stageMap";
+import {
+  changedStagePaths,
+  deepEqual,
+  mergeStageMaps,
+  objectIdsFromPaths,
+  setPathValue,
+  type MergeConflict,
+  type MergeReason,
+  type MergeWinner,
+} from "./stageMerge";
+
+function normalizeMetaPath(path: string): string {
+  return path.startsWith("objects/") ? path.slice("objects/".length) : path;
+}
+
+const MAX_STAGE_DEPTH = 64;
+const MAX_STAGE_NODES = 200_000;
+
+function isStageMapWithinLimits(doc: StageMapDoc): boolean {
+  if (doc.order.length > MAX_STAGE_NODES) return false;
+  let nodes = 0;
+  const visit = (value: unknown, depth: number): boolean => {
+    if (depth > MAX_STAGE_DEPTH) return false;
+    if (++nodes > MAX_STAGE_NODES) return false;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (!visit(item, depth + 1)) return false;
+      }
+    } else if (value && typeof value === "object") {
+      for (const child of Object.values(value as Record<string, unknown>)) {
+        if (!visit(child, depth + 1)) return false;
+      }
+    }
+    return true;
+  };
+  for (const object of Object.values(doc.objects)) {
+    if (!visit(object, 0)) return false;
+  }
+  return true;
+}
 
 export class RoomError extends Error {
   constructor(
@@ -61,11 +103,57 @@ export type OpResult =
   | { ok: true; version: number }
   | {
       ok: false;
-      kind: "conflict" | "rejected";
+      kind: "conflict" | "rejected" | "locked";
       reason: string;
       serverVersion: number;
       snapshot?: { stage: StageMapDoc; tags: string[]; references: ProjectReferences };
+      locks?: LockDenied[];
     };
+
+export interface ReconcileInput {
+  baseVersion: number;
+  base: StageMapDoc;
+  local: StageMapDoc;
+  opId?: string;
+  sessionId?: string | null;
+  baseTags?: string[];
+  localTags?: string[];
+  baseReferences?: ProjectReferences;
+  localReferences?: ProjectReferences;
+}
+
+export interface ReconcileResult {
+  ok: true;
+  version: number;
+  stage: StageMapDoc;
+  tags: string[];
+  references: ProjectReferences;
+  conflicts: MergeConflict[];
+  appliedLocalPaths: string[];
+  delta?: unknown;
+  changed: boolean;
+}
+
+export interface ConflictDecision {
+  key: string;
+  entityId?: string | null;
+  path?: string;
+  choice: "local" | "server";
+  value?: unknown;
+  delete?: boolean;
+}
+
+export interface ResolveConflictsInput {
+  expectedVersion: number;
+  decisions: ConflictDecision[];
+  sessionId?: string | null;
+  opId?: string;
+}
+
+export type ResolveConflictsResult =
+  | { ok: true; version: number; stage: StageMapDoc; tags: string[]; references: ProjectReferences; delta?: unknown; changed: boolean }
+  | { ok: false; reason: "stale"; version: number; stage: StageMapDoc; tags: string[]; references: ProjectReferences }
+  | { ok: false; reason: "locked"; message: string; locks: LockDenied[] };
 
 const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
@@ -84,6 +172,10 @@ function createInviteCode(): string {
   return randomCode(INVITE_ALPHABET, 8);
 }
 
+function diffStageMapSafe(left: StageMapDoc, right: StageMapDoc): unknown {
+  return diffStageMap(left, right);
+}
+
 function normalizeRoomCode(code: string): string {
   const value = code.trim().toLowerCase();
   if (!ROOM_CODE_RE.test(value)) {
@@ -98,6 +190,7 @@ export class RoomManager {
   private readonly codeIndex = new Map<string, string>();
   private readonly roomsDir: string;
   private readonly chats: ChatStore;
+  readonly locks = new ElementLockManager();
 
   constructor(dataDir: string) {
     this.roomsDir = path.join(dataDir, "rooms");
@@ -137,6 +230,40 @@ export class RoomManager {
 
   private persist(room: Room): void {
     writeJsonFileAtomic(path.join(this.roomsDir, room.roomId + ".json"), room.data);
+  }
+
+  private recordFieldMeta(room: Room, paths: Iterable<string>, userId: string, opId?: string): void {
+    if (!room.data.fieldMeta) room.data.fieldMeta = {};
+    const now = Date.now();
+    for (const path of paths) {
+      room.data.fieldMeta[normalizeMetaPath(path)] = {
+        version: room.data.version,
+        userId,
+        updatedAt: now,
+        ...(opId ? { opId } : {}),
+      };
+    }
+  }
+
+  private isOwnerUser(room: Room, userId: string): boolean {
+    return room.data.ownerId === userId || room.findMember(userId)?.role === "owner";
+  }
+
+  private resolvePriority(
+    room: Room,
+    incomingUserId: string,
+    incomingChangedCount: number,
+    existingMeta: { userId: string } | undefined,
+    serverChangedCount: number,
+  ): { winner: MergeWinner; reason: MergeReason } {
+    const incomingIsOwner = this.isOwnerUser(room, incomingUserId);
+    const existingIsOwner = existingMeta ? this.isOwnerUser(room, existingMeta.userId) : false;
+    if (incomingIsOwner && !existingIsOwner) return { winner: "local", reason: "owner" };
+    if (!incomingIsOwner && existingIsOwner) return { winner: "server", reason: "owner" };
+    if (existingMeta) return { winner: "server", reason: "first-come" };
+    return incomingChangedCount < serverChangedCount
+      ? { winner: "local", reason: "minimal" }
+      : { winner: "server", reason: "minimal" };
   }
 
   private generateRoomCode(): string {
@@ -180,6 +307,7 @@ export class RoomManager {
       ownerId: user.id,
       version: 0,
       stage: input.stage,
+      fieldMeta: {},
       tags: [...input.tags],
       references: input.references,
       members: [member],
@@ -200,6 +328,73 @@ export class RoomManager {
     this.inviteIndex.set(inviteCode, roomId);
     this.codeIndex.set(roomCode, roomId);
     this.persist(room);
+    return room;
+  }
+
+  claimOrphanedRoomsForUser(
+    user: AuthUser,
+    userStore: { getUser(userId: string): unknown | null },
+  ): Room[] {
+    const claimed: Room[] = [];
+    const email = user.email.trim().toLowerCase();
+    if (!email) return claimed;
+    for (const room of this.rooms.values()) {
+      if (userStore.getUser(room.data.ownerId)) continue;
+      const ownerMember =
+        room.data.members.find((member) => member.userId === room.data.ownerId) ??
+        room.data.members.find((member) => member.role === "owner");
+      if (!ownerMember || ownerMember.email.trim().toLowerCase() !== email) continue;
+      const existingCurrent = room.data.members.find((member) => member.userId === user.id);
+      if (existingCurrent) {
+        if (existingCurrent !== ownerMember) {
+          room.data.members = room.data.members.filter((member) => member !== ownerMember);
+        }
+        existingCurrent.role = "owner";
+        existingCurrent.name = user.name;
+        existingCurrent.email = user.email;
+      } else {
+        ownerMember.userId = user.id;
+        ownerMember.role = "owner";
+        ownerMember.name = user.name;
+        ownerMember.email = user.email;
+      }
+      const oldOwnerId = room.data.ownerId;
+      room.data.ownerId = user.id;
+      room.data.updatedAt = Date.now();
+      this.persist(room);
+      logger.info("room", "自动认领无主房间", {
+        roomId: room.roomId,
+        roomCode: room.data.roomCode,
+        oldOwnerId,
+        newOwnerId: user.id,
+        email: user.email,
+      });
+      claimed.push(room);
+    }
+    return claimed;
+  }
+
+  transferOwner(roomId: string, target: { id: string; name: string; email: string }): Room {
+    const room = this.rooms.get(roomId);
+    if (!room) throw new RoomError(404, "房间不存在");
+    const oldOwnerId = room.data.ownerId;
+    if (oldOwnerId === target.id) return room;
+    for (const member of room.data.members) {
+      if (member.userId === oldOwnerId && member.role === "owner") member.role = "editor";
+    }
+    const targetMember = room.data.members.find((member) => member.userId === target.id);
+    if (targetMember) {
+      targetMember.role = "owner";
+      targetMember.name = target.name;
+      targetMember.email = target.email;
+    } else {
+      room.data.members = room.data.members.filter((member) => member.role !== "owner");
+      room.data.members.push({ userId: target.id, role: "owner", name: target.name, email: target.email });
+    }
+    room.data.ownerId = target.id;
+    room.data.updatedAt = Date.now();
+    this.persist(room);
+    logger.info("room", "转移房间房主", { roomId, oldOwnerId, newOwnerId: target.id });
     return room;
   }
 
@@ -342,6 +537,7 @@ export class RoomManager {
     const file = path.join(this.roomsDir, roomId + ".json");
     if (fs.existsSync(file)) fs.unlinkSync(file);
     this.chats.delete(roomId);
+    this.locks.clearRoom(roomId);
     return room;
   }
 
@@ -442,7 +638,7 @@ export class RoomManager {
     this.chats.append(roomId, message);
   }
 
-  applyOp(roomId: string, userId: string, baseVersion: number, delta: unknown): OpResult {
+  applyOp(roomId: string, userId: string, baseVersion: number, delta: unknown, sessionId?: string | null, opId?: string): OpResult {
     const room = this.rooms.get(roomId);
     if (!room) {
       return { ok: false, kind: "rejected", reason: "房间不存在", serverVersion: 0 };
@@ -476,10 +672,279 @@ export class RoomManager {
     } catch {
       return { ok: false, kind: "rejected", reason: "无效的编辑操作", serverVersion: room.version };
     }
+    const changedPaths = changedStagePaths(room.data.stage, nextStage);
+    const objectIds = objectIdsFromPaths(changedPaths);
+    const denied = this.locks.checkLocked(room.roomId, sessionId, objectIds);
+    if (denied.length > 0) {
+      const holder = denied[0].holder;
+      return {
+        ok: false,
+        kind: "locked",
+        reason: `元素正被 ${holder.name || holder.userId} 编辑`,
+        serverVersion: room.version,
+        locks: denied,
+      };
+    }
+    const deletedIds = Object.keys(room.data.stage.objects).filter((id) => !(id in nextStage.objects));
+    if (deletedIds.length > 0) this.locks.removeObjects(room.roomId, deletedIds);
     room.data.stage = nextStage;
     room.data.version += 1;
     room.data.updatedAt = Date.now();
+    this.recordFieldMeta(room, changedPaths, userId, opId);
     this.persist(room);
     return { ok: true, version: room.version };
+  }
+
+  reconcileRoom(roomId: string, userId: string, input: ReconcileInput): ReconcileResult {
+    const room = this.rooms.get(roomId);
+    if (!room) throw new RoomError(404, "房间不存在");
+    const member = this.requireMember(room, userId);
+    if (!canEditRole(member.role)) throw new RoomError(403, "当前为只读权限，无法编辑");
+    if (!isStageMapDoc(input.base) || !isStageMapDoc(input.local)) {
+      throw new RoomError(400, "stage 格式不正确");
+    }
+    if (!isStageMapWithinLimits(input.base) || !isStageMapWithinLimits(input.local)) {
+      throw new RoomError(400, "stage 数据过大或过深");
+    }
+    if (input.baseVersion < 0 || input.baseVersion > room.version) {
+      throw new RoomError(400, "baseVersion 不正确");
+    }
+    const baseStage = input.base;
+    const localStage = input.local;
+    const serverStage = room.data.stage;
+    const localChangedPaths = changedStagePaths(baseStage, localStage);
+    const serverChangedPaths = changedStagePaths(baseStage, serverStage);
+    const localTagsChanged = Boolean(
+      input.baseTags && input.localTags && !deepEqual(input.baseTags, input.localTags),
+    );
+    const localRefsChanged = Boolean(
+      input.baseReferences && input.localReferences && !deepEqual(input.baseReferences, input.localReferences),
+    );
+    const localChangedCount = localChangedPaths.length + (localTagsChanged ? 1 : 0) + (localRefsChanged ? 1 : 0);
+    const serverChangedCount =
+      serverChangedPaths.length +
+      (input.baseTags && !deepEqual(input.baseTags, room.data.tags) ? 1 : 0) +
+      (input.baseReferences && !deepEqual(input.baseReferences, room.data.references) ? 1 : 0);
+    const localChangedObjects = objectIdsFromPaths(localChangedPaths);
+    const denied = this.locks.checkLocked(roomId, input.sessionId, localChangedObjects);
+    const blockedObjectIds = new Set(denied.map((item) => item.objectId));
+    const merge = mergeStageMaps(baseStage, localStage, serverStage, { blockedObjectIds });
+
+    const conflicts: MergeConflict[] = [];
+    const merged = merge.merged;
+    for (const conflict of merge.conflicts) {
+      const existingMeta = room.data.fieldMeta?.[normalizeMetaPath(conflict.key)];
+      const priority = this.resolvePriority(room, userId, localChangedCount, existingMeta, serverChangedCount);
+      if (conflict.kind === "locked") {
+        conflict.winner = "server";
+        conflict.reason = "locked";
+        conflicts.push(conflict);
+        continue;
+      }
+      if (priority.winner === "local") {
+        this.applyLocalConflictValue(merged, room, conflict);
+        continue;
+      }
+      conflict.winner = priority.winner;
+      conflict.reason = priority.reason;
+      conflicts.push(conflict);
+    }
+
+    let nextTags = [...room.data.tags];
+    let nextReferences = structuredClone(room.data.references);
+    if (input.localTags && input.localTags !== undefined) {
+      const baseTags = input.baseTags ?? room.data.tags;
+      if (!deepEqual(baseTags, input.localTags) && !deepEqual(room.data.tags, input.localTags)) {
+        if (deepEqual(room.data.tags, baseTags)) nextTags = [...input.localTags];
+        else {
+          const priority = this.resolvePriority(
+            room,
+            userId,
+            localChangedCount,
+            room.data.fieldMeta?.["tags"],
+            serverChangedCount,
+          );
+          if (priority.winner === "local") nextTags = [...input.localTags];
+          else {
+            conflicts.push({
+              key: "tags",
+              entityId: null,
+              entityType: "tags",
+              path: "tags",
+              kind: "modified",
+              baseValue: baseTags,
+              localValue: input.localTags,
+              serverValue: room.data.tags,
+              winner: priority.winner,
+              reason: priority.reason,
+            });
+          }
+        }
+      }
+    }
+    if (input.localReferences) {
+      const baseRefs = input.baseReferences ?? room.data.references;
+      if (!deepEqual(baseRefs, input.localReferences) && !deepEqual(room.data.references, input.localReferences)) {
+        if (deepEqual(room.data.references, baseRefs)) nextReferences = structuredClone(input.localReferences);
+        else {
+          const priority = this.resolvePriority(
+            room,
+            userId,
+            localChangedCount,
+            room.data.fieldMeta?.["references"],
+            serverChangedCount,
+          );
+          if (priority.winner === "local") nextReferences = structuredClone(input.localReferences);
+          else {
+            conflicts.push({
+              key: "references",
+              entityId: null,
+              entityType: "references",
+              path: "references",
+              kind: "modified",
+              baseValue: baseRefs,
+              localValue: input.localReferences,
+              serverValue: room.data.references,
+              winner: priority.winner,
+              reason: priority.reason,
+            });
+          }
+        }
+      }
+    }
+
+    const changedPaths = changedStagePaths(serverStage, merged);
+    const tagsChanged = !deepEqual(room.data.tags, nextTags);
+    const refsChanged = !deepEqual(room.data.references, nextReferences);
+    const changed = changedPaths.length > 0 || tagsChanged || refsChanged;
+    let delta: unknown;
+    if (changed) {
+      delta = diffStageMapSafe(serverStage, merged);
+      const deletedIds = Object.keys(serverStage.objects).filter((id) => !(id in merged.objects));
+      if (deletedIds.length > 0) this.locks.removeObjects(roomId, deletedIds);
+      room.data.stage = merged;
+      room.data.tags = nextTags;
+      room.data.references = nextReferences;
+      room.data.version += 1;
+      room.data.updatedAt = Date.now();
+      const metaPaths = [...changedPaths];
+      if (tagsChanged) metaPaths.push("tags");
+      if (refsChanged) metaPaths.push("references");
+      this.recordFieldMeta(room, metaPaths, userId, input.opId);
+      this.persist(room);
+    }
+    return {
+      ok: true,
+      version: room.version,
+      stage: structuredClone(room.data.stage),
+      tags: [...room.data.tags],
+      references: structuredClone(room.data.references),
+      conflicts,
+      appliedLocalPaths: merge.appliedLocalPaths,
+      delta,
+      changed,
+    };
+  }
+
+  resolveConflicts(roomId: string, userId: string, input: ResolveConflictsInput): ResolveConflictsResult {
+    const room = this.rooms.get(roomId);
+    if (!room) throw new RoomError(404, "房间不存在");
+    const member = this.requireMember(room, userId);
+    if (!canEditRole(member.role)) throw new RoomError(403, "当前为只读权限，无法编辑");
+    if (input.expectedVersion !== room.version) {
+      return {
+        ok: false,
+        reason: "stale",
+        version: room.version,
+        stage: structuredClone(room.data.stage),
+        tags: [...room.data.tags],
+        references: structuredClone(room.data.references),
+      };
+    }
+    const nextStage = structuredClone(room.data.stage);
+    let nextTags = [...room.data.tags];
+    let nextReferences = structuredClone(room.data.references);
+    const changedObjectIds = new Set<string>();
+    for (const decision of input.decisions) {
+      if (decision.choice !== "local") continue;
+      const path = decision.path ?? decision.key;
+      if (path === "tags" && Array.isArray(decision.value)) {
+        nextTags = decision.value.filter((item): item is string => typeof item === "string");
+        continue;
+      }
+      if (path === "references" && decision.value && typeof decision.value === "object") {
+        nextReferences = structuredClone(decision.value) as ProjectReferences;
+        continue;
+      }
+      if (path === "order" && Array.isArray(decision.value)) {
+        setPathValue(nextStage, "order", decision.value);
+        continue;
+      }
+      const first = path.split("/")[0];
+      if (first) changedObjectIds.add(first);
+      const docPath = path.startsWith("objects/") ? path : `objects/${path}`;
+      setPathValue(nextStage, docPath, decision.value, decision.delete === true);
+    }
+    const denied = this.locks.checkLocked(roomId, input.sessionId, changedObjectIds);
+    if (denied.length > 0) {
+      const holder = denied[0].holder;
+      return { ok: false, reason: "locked", message: `元素正被 ${holder.name || holder.userId} 编辑`, locks: denied };
+    }
+    const changedPaths = changedStagePaths(room.data.stage, nextStage);
+    const tagsChanged = !deepEqual(room.data.tags, nextTags);
+    const refsChanged = !deepEqual(room.data.references, nextReferences);
+    const changed = changedPaths.length > 0 || tagsChanged || refsChanged;
+    let delta: unknown;
+    if (changed) {
+      delta = diffStageMapSafe(room.data.stage, nextStage);
+      const deletedIds = Object.keys(room.data.stage.objects).filter((id) => !(id in nextStage.objects));
+      if (deletedIds.length > 0) this.locks.removeObjects(roomId, deletedIds);
+      room.data.stage = nextStage;
+      room.data.tags = nextTags;
+      room.data.references = nextReferences;
+      room.data.version += 1;
+      room.data.updatedAt = Date.now();
+      const metaPaths = [...changedPaths];
+      if (tagsChanged) metaPaths.push("tags");
+      if (refsChanged) metaPaths.push("references");
+      this.recordFieldMeta(room, metaPaths, userId, input.opId);
+      this.persist(room);
+    }
+    return {
+      ok: true,
+      version: room.version,
+      stage: structuredClone(room.data.stage),
+      tags: [...room.data.tags],
+      references: structuredClone(room.data.references),
+      delta,
+      changed,
+    };
+  }
+
+  private applyLocalConflictValue(merged: StageMapDoc, room: Room, conflict: MergeConflict): void {
+    if (conflict.path === "order" && Array.isArray(conflict.localValue)) {
+      merged.order = conflict.localValue.filter((item): item is string => typeof item === "string");
+      return;
+    }
+    if (conflict.key === "tags" && Array.isArray(conflict.localValue)) {
+      room.data.tags = [...conflict.localValue] as string[];
+      return;
+    }
+    if (conflict.key === "references" && conflict.localValue) {
+      room.data.references = structuredClone(conflict.localValue) as ProjectReferences;
+      return;
+    }
+    const docPath = conflict.path.startsWith("objects/") ? conflict.path : `objects/${conflict.path}`;
+    if (conflict.kind === "server-deleted" && conflict.localValue !== undefined) {
+      setPathValue(merged, docPath, conflict.localValue);
+      return;
+    }
+    if (conflict.localValue === undefined || conflict.kind === "local-deleted") {
+      const parts = docPath.split("/");
+      if (parts.length === 2) delete merged.objects[parts[1]];
+      else setPathValue(merged, docPath, undefined, true);
+      return;
+    }
+    setPathValue(merged, docPath, conflict.localValue);
   }
 }

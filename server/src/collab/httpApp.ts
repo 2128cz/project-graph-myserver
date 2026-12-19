@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AttachmentStore } from "../attachments/AttachmentStore";
@@ -66,6 +67,37 @@ const updateRoomSchema = z.object({
 const editRequestSchema = z.object({ message: z.string().max(300).optional() });
 const resolveEditRequestSchema = z.object({ approve: z.boolean() });
 const memberRoleSchema = z.object({ role: z.enum(["editor", "viewer"]) });
+
+const reconcileSchema = z.object({
+  baseVersion: z.number().int().min(0),
+  base: stageSchema,
+  local: stageSchema,
+  opId: z.string().max(200).optional(),
+  sessionId: z.string().max(128).nullish(),
+  baseTags: z.array(z.string()).optional(),
+  localTags: z.array(z.string()).optional(),
+  baseReferences: referencesSchema.optional(),
+  localReferences: referencesSchema.optional(),
+});
+
+const resolveConflictsSchema = z.object({
+  expectedVersion: z.number().int().min(0),
+  opId: z.string().max(200).optional(),
+  sessionId: z.string().max(128).nullish(),
+  decisions: z
+    .array(
+      z.object({
+        key: z.string().min(1).max(512),
+        entityId: z.string().nullish(),
+        path: z.string().max(512).optional(),
+        choice: z.enum(["local", "server"]),
+        value: z.unknown().optional(),
+        delete: z.boolean().optional(),
+      }),
+    )
+    .min(1)
+    .max(1000),
+});
 
 function parseBody<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
@@ -146,6 +178,10 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
   app.get<{ Querystring: { scope?: string } }>("/api/collab/rooms", async (request) => {
     const user = await requireUser(request, verifier);
     const scope = request.query.scope ?? "public";
+    if (scope === "mine" || scope === "joined") {
+      const claimed = roomManager.claimOrphanedRoomsForUser(user, userStore);
+      if (claimed.length > 0) logger.info("room", "已自动认领无主房间", { userId: user.id, count: claimed.length });
+    }
     const summaries =
       scope === "mine"
         ? roomManager.listRoomsByOwner(user.id)
@@ -220,6 +256,7 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
     if (!input.roomId && !input.roomCode && !input.inviteCode) {
       throw new RoomError(400, "请提供房间号或邀请码");
     }
+    roomManager.claimOrphanedRoomsForUser(user, userStore);
     const { room, member, created } = roomManager.joinRoom(user, input);
     logger.info("room", created ? "加入房间（新增成员）" : "加入房间", {
       roomId: room.roomId,
@@ -294,6 +331,52 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
       return { member };
     },
   );
+
+  app.post<{ Params: { roomId: string } }>("/api/collab/rooms/:roomId/reconcile", async (request) => {
+    const user = await requireUser(request, verifier);
+    const input = parseBody(reconcileSchema, request.body);
+    const result = roomManager.reconcileRoom(request.params.roomId, user.id, input);
+    if (result.changed && result.delta) {
+      const opId = input.opId || `reconcile-${crypto.randomUUID()}`;
+      registry.broadcast(request.params.roomId, {
+        type: "op",
+        version: result.version,
+        delta: result.delta,
+        from: user.id,
+        opId,
+      });
+      logger.info("room", "离线重连合并", {
+        roomId: request.params.roomId,
+        userId: user.id,
+        version: result.version,
+        conflicts: result.conflicts.length,
+      });
+    }
+    return result;
+  });
+
+  app.post<{ Params: { roomId: string } }>("/api/collab/rooms/:roomId/conflicts/resolve", async (request) => {
+    const user = await requireUser(request, verifier);
+    const input = parseBody(resolveConflictsSchema, request.body);
+    const result = roomManager.resolveConflicts(request.params.roomId, user.id, input);
+    if (result.ok && result.changed && result.delta) {
+      const opId = input.opId || `resolve-${crypto.randomUUID()}`;
+      registry.broadcast(request.params.roomId, {
+        type: "op",
+        version: result.version,
+        delta: result.delta,
+        from: user.id,
+        opId,
+      });
+      logger.info("room", "解决合并冲突", {
+        roomId: request.params.roomId,
+        userId: user.id,
+        version: result.version,
+        decisions: input.decisions.length,
+      });
+    }
+    return result;
+  });
 
   app.get<{ Params: { roomId: string } }>("/api/collab/rooms/:roomId/chat", async (request) => {
     const user = await requireUser(request, verifier);

@@ -27,12 +27,20 @@ export interface EditRequest {
   resolvedAt?: number;
 }
 
+export interface FieldMeta {
+  version: number;
+  userId: string;
+  updatedAt: number;
+  opId?: string;
+}
+
 export interface RoomData {
   roomId: string;
   inviteCode: string;
   ownerId: string;
   version: number;
   stage: StageMapDoc;
+  fieldMeta?: Record<string, FieldMeta>;
   tags: string[];
   references: ProjectReferences;
   members: CollabMember[];
@@ -89,6 +97,7 @@ export function normalizeRoomData(raw: RoomData): RoomData {
     defaultRole: raw.defaultRole === "viewer" ? "viewer" : "editor",
     editPolicy: raw.editPolicy === "open" || raw.editPolicy === "request" ? raw.editPolicy : "invite",
     editRequests: Array.isArray(raw.editRequests) ? raw.editRequests : [],
+    fieldMeta: raw.fieldMeta && typeof raw.fieldMeta === "object" && !Array.isArray(raw.fieldMeta) ? raw.fieldMeta : {},
   };
 }
 

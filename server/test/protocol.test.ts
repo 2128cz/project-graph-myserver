@@ -38,8 +38,9 @@ describe("collaboration protocol capabilities", () => {
 
   it("advertises lock and reconcile capabilities in joined", async () => {
     const ws = await joinWs(ctx.server.collabUrl, user.token, roomId);
-    expect(ws.joined.protocolVersion).toBe(2);
-    expect(ws.joined.capabilities).toEqual({ locks: true, reconcile: true });
+    expect(ws.joined.protocolVersion).toBe(3);
+    expect(ws.joined.capabilities).toEqual({ locks: true, reconcile: true, undoStack: true });
+    expect(ws.joined.ownUndoState).toMatchObject({ canUndo: false, canRedo: false });
     ws.client.close();
     await delay(30);
   });
@@ -59,6 +60,13 @@ describe("collaboration protocol capabilities", () => {
     await observer.client.next((msg) => msg.type === "chat");
     ws.client.send({ type: "view_invite", targetSessionId: null });
     await observer.client.next((msg) => msg.type === "view_invite");
+    ws.client.send({ type: "undo", requestId: "undo-empty" });
+    const undoResult = await ws.client.next<Extract<ServerToClientMessage, { type: "undo_result" }>>(
+      (msg) => msg.type === "undo_result",
+    );
+    expect(undoResult.ok).toBe(false);
+    ws.client.send({ type: "redo", requestId: "redo-empty" });
+    await ws.client.next((msg) => msg.type === "undo_result" && msg.requestId === "redo-empty");
     ws.client.send({ type: "lock_acquire", objectIds: [NODE], requestId: "lock-1" });
     const lockResult = await ws.client.next<Extract<ServerToClientMessage, { type: "lock_result" }>>(
       (msg) => msg.type === "lock_result",

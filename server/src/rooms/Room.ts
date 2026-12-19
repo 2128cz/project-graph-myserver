@@ -1,3 +1,4 @@
+import type { OperationRecord } from "./operationStack";
 import type { StageMapDoc } from "./stageMap";
 
 export type CollabRole = "owner" | "editor" | "viewer";
@@ -40,6 +41,7 @@ export interface RoomData {
   ownerId: string;
   version: number;
   stage: StageMapDoc;
+  operationLog?: OperationRecord[];
   fieldMeta?: Record<string, FieldMeta>;
   tags: string[];
   references: ProjectReferences;
@@ -98,6 +100,7 @@ export function normalizeRoomData(raw: RoomData): RoomData {
     editPolicy: raw.editPolicy === "open" || raw.editPolicy === "request" ? raw.editPolicy : "invite",
     editRequests: Array.isArray(raw.editRequests) ? raw.editRequests : [],
     fieldMeta: raw.fieldMeta && typeof raw.fieldMeta === "object" && !Array.isArray(raw.fieldMeta) ? raw.fieldMeta : {},
+    operationLog: Array.isArray(raw.operationLog) ? raw.operationLog : [],
   };
 }
 

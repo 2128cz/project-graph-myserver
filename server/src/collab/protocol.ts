@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ChatMessage } from "../rooms/ChatStore";
 import type { ElementLock, LockDenied } from "../rooms/ElementLockManager";
 import type { CollabMember, CollabRole, EditRequest, ProjectReferences, RoomSummary } from "../rooms/Room";
+import type { SkippedOperationChange, UndoState } from "../rooms/operationStack";
 import type { StageMapDoc } from "../rooms/stageMap";
 
 export type { ChatMessage, CollabMember, CollabRole, EditRequest, ProjectReferences, RoomSummary };
@@ -27,6 +28,8 @@ export type ClientToServerMessage =
   | { type: "lock_acquire"; objectIds: string[]; requestId: string }
   | { type: "lock_renew"; objectIds: string[] }
   | { type: "lock_release"; objectIds: string[] }
+  | { type: "undo"; requestId: string; targetOpId?: string | null }
+  | { type: "redo"; requestId: string; targetOpId?: string | null }
   | { type: "ping" };
 
 export type ServerToClientMessage =
@@ -45,7 +48,8 @@ export type ServerToClientMessage =
       chatHistory: ChatMessage[];
       locks?: ElementLock[];
       protocolVersion?: number;
-      capabilities?: { locks?: boolean; reconcile?: boolean };
+      capabilities?: { locks?: boolean; reconcile?: boolean; undoStack?: boolean };
+      ownUndoState?: UndoState;
     }
   | { type: "op"; version: number; delta: unknown; from: string; opId: string }
   | {
@@ -67,6 +71,18 @@ export type ServerToClientMessage =
   | { type: "view_invite"; sessionId: string; targetSessionId?: string | null }
   | { type: "lock_result"; requestId: string; granted: string[]; denied: LockDenied[] }
   | { type: "lock_changed"; locks: ElementLock[] }
+  | { type: "undo_state"; userId: string; state: UndoState }
+  | {
+      type: "undo_result";
+      requestId: string;
+      action: "undo" | "redo";
+      ok: boolean;
+      version: number;
+      reason?: string;
+      skipped?: SkippedOperationChange[];
+      cascaded?: string[];
+      targetOpId?: string;
+    }
   | { type: "member_update"; member: CollabMember }
   | { type: "edit_request"; request: EditRequest }
   | { type: "room_update"; room: RoomSummary }
@@ -117,6 +133,16 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("lock_release"),
     objectIds: z.array(z.string().min(1).max(128)).max(500),
+  }),
+  z.object({
+    type: z.literal("undo"),
+    requestId: z.string().min(1).max(200),
+    targetOpId: z.string().min(1).max(200).nullish(),
+  }),
+  z.object({
+    type: z.literal("redo"),
+    requestId: z.string().min(1).max(200),
+    targetOpId: z.string().min(1).max(200).nullish(),
   }),
   z.object({ type: z.literal("ping") }),
 ]);

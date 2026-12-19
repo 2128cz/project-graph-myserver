@@ -21,6 +21,16 @@ import {
 } from "./Room";
 import { hashRoomPassword, verifyRoomPassword } from "./roomPassword";
 import {
+  applyRedoOperation,
+  applyUndoOperation,
+  diffOperationChanges,
+  findEditableStack,
+  getUndoStateFor,
+  type OperationRecord,
+  type SkippedOperationChange,
+  type UndoState,
+} from "./operationStack";
+import {
   diffStageMap,
   findDanglingStageRefs,
   isStageMapDoc,
@@ -163,6 +173,23 @@ export type ResolveConflictsResult =
   | { ok: false; reason: "stale"; version: number; stage: StageMapDoc; tags: string[]; references: ProjectReferences }
   | { ok: false; reason: "locked"; message: string; locks: LockDenied[] };
 
+export type UndoRoomResult =
+  | {
+      ok: true;
+      action: "undo" | "redo";
+      version: number;
+      delta?: unknown;
+      skipped: SkippedOperationChange[];
+      cascaded: string[];
+      targetOpId: string;
+    }
+  | {
+      ok: false;
+      reason: string;
+      version: number;
+      skipped?: SkippedOperationChange[];
+    };
+
 const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
 const ROOM_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -260,6 +287,187 @@ export class RoomManager {
     return room.data.ownerId === userId || room.findMember(userId)?.role === "owner";
   }
 
+  private recordEditOperation(
+    room: Room,
+    userId: string,
+    opId: string | undefined,
+    before: StageMapDoc,
+    after: StageMapDoc,
+  ): void {
+    const log = room.data.operationLog ?? (room.data.operationLog = []);
+    const withoutUndoneTail = log.filter(
+      (op) => !(op.action === "edit" && op.actorId === userId && op.state === "undone"),
+    );
+    const diff = diffOperationChanges(before, after);
+    if (diff.changes.length === 0 && !diff.orderBefore) {
+      room.data.operationLog = withoutUndoneTail;
+      return;
+    }
+    const record: OperationRecord = {
+      seq: room.data.version,
+      opId: opId || crypto.randomUUID(),
+      actorId: userId,
+      timestamp: Date.now(),
+      action: "edit",
+      changes: diff.changes,
+      ...(diff.orderBefore ? { orderBefore: diff.orderBefore, orderAfter: diff.orderAfter } : {}),
+      state: "active",
+    };
+    withoutUndoneTail.push(record);
+    while (withoutUndoneTail.length > 1000) {
+      withoutUndoneTail.shift();
+    }
+    room.data.operationLog = withoutUndoneTail;
+  }
+
+  getUndoState(roomId: string, userId: string): UndoState {
+    const room = this.rooms.get(roomId);
+    if (!room) {
+      return { canUndo: false, canRedo: false, undoCount: 0, redoCount: 0 };
+    }
+    return getUndoStateFor(room.data.operationLog ?? [], userId);
+  }
+
+  undoRoom(roomId: string, userId: string, targetOpId?: string): UndoRoomResult {
+    return this.executeStackAction(roomId, userId, "undo", targetOpId);
+  }
+
+  redoRoom(roomId: string, userId: string, targetOpId?: string): UndoRoomResult {
+    return this.executeStackAction(roomId, userId, "redo", targetOpId);
+  }
+
+  private executeStackAction(
+    roomId: string,
+    userId: string,
+    action: "undo" | "redo",
+    targetOpId?: string,
+  ): UndoRoomResult {
+    const room = this.rooms.get(roomId);
+    if (!room) return { ok: false, reason: "房间不存在", version: 0 };
+    const member = room.findMember(userId);
+    if (!member) return { ok: false, reason: "你不是该房间成员", version: room.version };
+    if (!canEditRole(member.role)) {
+      return { ok: false, reason: "当前为只读权限，无法编辑", version: room.version };
+    }
+    const log = room.data.operationLog ?? [];
+    const stack = findEditableStack(log, userId);
+    const state = getUndoStateFor(log, userId);
+    let target: OperationRecord | undefined;
+    if (action === "undo") {
+      if (!state.canUndo) return { ok: false, reason: "没有可撤销的操作", version: room.version };
+      const top = stack.filter((op) => (op.state ?? "active") === "active").at(-1);
+      target = targetOpId ? stack.find((op) => op.opId === targetOpId) : top;
+      if (!target || target.actorId !== userId) {
+        return { ok: false, reason: "只能撤销自己的操作", version: room.version };
+      }
+      if ((target.state ?? "active") !== "active") {
+        return { ok: false, reason: "该操作已撤销", version: room.version };
+      }
+      if (top && target.opId !== top.opId) {
+        return { ok: false, reason: "请先撤销最近的自身操作", version: room.version };
+      }
+    } else {
+      if (!state.canRedo) return { ok: false, reason: "没有可重做的操作", version: room.version };
+      const undone = stack
+        .filter((op) => op.state === "undone")
+        .sort((a, b) => (b.undoneSeq ?? b.seq) - (a.undoneSeq ?? a.seq));
+      const top = undone[0];
+      target = targetOpId ? stack.find((op) => op.opId === targetOpId) : top;
+      if (!target || target.actorId !== userId) {
+        return { ok: false, reason: "只能重做自己的操作", version: room.version };
+      }
+      if (target.state !== "undone" || !target.undoRecord) {
+        return { ok: false, reason: "该操作不在重做栈中", version: room.version };
+      }
+      if (top && target.opId !== top.opId) {
+        return { ok: false, reason: "请先重做最近撤销的自身操作", version: room.version };
+      }
+    }
+
+    const beforeStage = room.data.stage;
+    let nextStage: StageMapDoc;
+    let skipped: SkippedOperationChange[] = [];
+    let cascaded: string[] = [];
+    let undoRecord: ReturnType<typeof applyUndoOperation>["undoRecord"] | undefined;
+    if (action === "undo") {
+      const applied = applyUndoOperation(beforeStage, target);
+      if (applied.undoRecord.changes.length === 0) {
+        return {
+          ok: false,
+          reason:
+            applied.undoRecord.skipped.length > 0
+              ? "操作涉及的内容已被他人修改，无法撤销"
+              : "该操作无需撤销",
+          version: room.version,
+          skipped: applied.undoRecord.skipped,
+        };
+      }
+      nextStage = applied.stage;
+      skipped = applied.undoRecord.skipped;
+      cascaded = applied.undoRecord.cascaded;
+      undoRecord = applied.undoRecord;
+    } else {
+      const applied = applyRedoOperation(beforeStage, target.undoRecord!);
+      if (applied.changes.length === 0) {
+        return {
+          ok: false,
+          reason:
+            applied.skipped.length > 0 ? "操作涉及的内容已被他人修改，无法重做" : "该操作无需重做",
+          version: room.version,
+          skipped: applied.skipped,
+        };
+      }
+      nextStage = applied.stage;
+      skipped = applied.skipped;
+    }
+    const dangling = findDanglingStageRefs(nextStage);
+    if (dangling.length > 0) {
+      return { ok: false, reason: `结果包含无效的对象引用：${dangling[0].uuid}`, version: room.version, skipped };
+    }
+    if (action === "undo") {
+      target.state = "undone";
+      target.undoneSeq = room.data.version + 1;
+      target.undoRecord = undoRecord!;
+    } else {
+      target.state = "active";
+      delete target.undoneSeq;
+      delete target.undoRecord;
+    }
+    const changedPaths = changedStagePaths(beforeStage, nextStage);
+    const deletedIds = Object.keys(beforeStage.objects).filter((id) => !(id in nextStage.objects));
+    if (deletedIds.length > 0) this.locks.removeObjects(room.roomId, deletedIds);
+    room.data.stage = nextStage;
+    room.data.version += 1;
+    room.data.updatedAt = Date.now();
+    const eventOpId = crypto.randomUUID();
+    const event: OperationRecord = {
+      seq: room.data.version,
+      opId: eventOpId,
+      actorId: userId,
+      timestamp: Date.now(),
+      action,
+      targetOpId: target.opId,
+      changes: [],
+      skipped,
+      cascaded,
+    };
+    const nextLog = room.data.operationLog ?? [];
+    nextLog.push(event);
+    while (nextLog.length > 1000) nextLog.shift();
+    room.data.operationLog = nextLog;
+    this.recordFieldMeta(room, changedPaths, userId, eventOpId);
+    this.persist(room);
+    return {
+      ok: true,
+      action,
+      version: room.version,
+      delta: diffStageMapSafe(beforeStage, nextStage),
+      skipped,
+      cascaded,
+      targetOpId: target.opId,
+    };
+  }
+
   private resolvePriority(
     room: Room,
     incomingUserId: string,
@@ -323,6 +531,7 @@ export class RoomManager {
       ownerId: user.id,
       version: 0,
       stage: normalizedStage,
+      operationLog: [],
       fieldMeta: {},
       tags: [...input.tags],
       references: input.references,
@@ -710,11 +919,13 @@ export class RoomManager {
         locks: denied,
       };
     }
-    const deletedIds = Object.keys(room.data.stage.objects).filter((id) => !(id in nextStage.objects));
+    const previousStage = room.data.stage;
+    const deletedIds = Object.keys(previousStage.objects).filter((id) => !(id in nextStage.objects));
     if (deletedIds.length > 0) this.locks.removeObjects(room.roomId, deletedIds);
     room.data.stage = nextStage;
     room.data.version += 1;
     room.data.updatedAt = Date.now();
+    this.recordEditOperation(room, userId, opId, previousStage, nextStage);
     this.recordFieldMeta(room, changedPaths, userId, opId);
     this.persist(room);
     return { ok: true, version: room.version };
@@ -868,6 +1079,9 @@ export class RoomManager {
       room.data.references = nextReferences;
       room.data.version += 1;
       room.data.updatedAt = Date.now();
+      if (changedPaths.length > 0) {
+        this.recordEditOperation(room, userId, input.opId, serverStage, merged);
+      }
       const metaPaths = [...changedPaths];
       if (tagsChanged) metaPaths.push("tags");
       if (refsChanged) metaPaths.push("references");
@@ -944,14 +1158,18 @@ export class RoomManager {
     const changed = changedPaths.length > 0 || tagsChanged || refsChanged;
     let delta: unknown;
     if (changed) {
-      delta = diffStageMapSafe(room.data.stage, nextStage);
-      const deletedIds = Object.keys(room.data.stage.objects).filter((id) => !(id in nextStage.objects));
+      const previousStage = room.data.stage;
+      delta = diffStageMapSafe(previousStage, nextStage);
+      const deletedIds = Object.keys(previousStage.objects).filter((id) => !(id in nextStage.objects));
       if (deletedIds.length > 0) this.locks.removeObjects(roomId, deletedIds);
       room.data.stage = nextStage;
       room.data.tags = nextTags;
       room.data.references = nextReferences;
       room.data.version += 1;
       room.data.updatedAt = Date.now();
+      if (changedPaths.length > 0) {
+        this.recordEditOperation(room, userId, input.opId, previousStage, nextStage);
+      }
       const metaPaths = [...changedPaths];
       if (tagsChanged) metaPaths.push("tags");
       if (refsChanged) metaPaths.push("references");

@@ -182,8 +182,9 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
           editRequests: room.data.editRequests.map((item) => ({ ...item })),
           chatHistory: roomManager.listChat(room.roomId),
           locks: roomManager.locks.list(room.roomId),
-          protocolVersion: 2,
-          capabilities: { locks: true, reconcile: true },
+          protocolVersion: 3,
+          capabilities: { locks: true, reconcile: true, undoStack: true },
+          ownUndoState: roomManager.getUndoState(room.roomId, conn.user.id),
         });
         return;
       }
@@ -217,6 +218,11 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
             from: conn.user.id,
             opId: msg.opId,
           });
+          registry.broadcast(conn.roomId, {
+            type: "undo_state",
+            userId: conn.user.id,
+            state: roomManager.getUndoState(conn.roomId, conn.user.id),
+          });
           return;
         }
         logger.warn("ws", "同步提交被拒绝", {
@@ -247,6 +253,56 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
             locks: result.kind === "locked" ? result.locks : undefined,
           });
         }
+        return;
+      }
+      case "undo":
+      case "redo": {
+        if (!conn.user || !conn.roomId || !conn.sessionId) {
+          sendError(conn, "尚未加入房间");
+          return;
+        }
+        const targetOpId = msg.targetOpId ?? undefined;
+        const result =
+          msg.type === "undo"
+            ? roomManager.undoRoom(conn.roomId, conn.user.id, targetOpId)
+            : roomManager.redoRoom(conn.roomId, conn.user.id, targetOpId);
+        if (result.ok) {
+          conn.send({
+            type: "undo_result",
+            requestId: msg.requestId,
+            action: msg.type,
+            ok: true,
+            version: result.version,
+            skipped: result.skipped,
+            cascaded: result.cascaded,
+            targetOpId: result.targetOpId,
+          });
+          if (result.delta) {
+            registry.broadcast(conn.roomId, {
+              type: "op",
+              version: result.version,
+              delta: result.delta,
+              from: conn.user.id,
+              opId: `${msg.type}:${msg.requestId}`,
+            });
+            registry.broadcast(conn.roomId, {
+              type: "undo_state",
+              userId: conn.user.id,
+              state: roomManager.getUndoState(conn.roomId, conn.user.id),
+            });
+          }
+          stats.recordOp();
+          return;
+        }
+        conn.send({
+          type: "undo_result",
+          requestId: msg.requestId,
+          action: msg.type,
+          ok: false,
+          version: result.version,
+          reason: result.reason,
+          skipped: result.skipped,
+        });
         return;
       }
       case "lock_acquire": {

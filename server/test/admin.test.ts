@@ -34,17 +34,73 @@ describe("public pages, admin backend and account management", () => {
     await ctx.cleanup();
   });
 
-  it("makes the first registered local account an admin and blocks normal users", async () => {
+  it("makes the first registered local account a super admin and blocks normal users", async () => {
     const me = await adminFetch(ctx.server.apiUrl, "/api/admin/me", admin.token);
     expect(me.status).toBe(200);
     const meBody = (await me.json()) as { meta: { role: string } };
-    expect(meBody.meta.role).toBe("admin");
+    expect(meBody.meta.role).toBe("superadmin");
 
     const stats = await adminFetch(ctx.server.apiUrl, "/api/admin/stats", member.token);
     expect(stats.status).toBe(403);
 
     const anonymous = await adminFetch(ctx.server.apiUrl, "/api/admin/stats", "");
     expect(anonymous.status).toBe(401);
+  });
+
+  it("enforces super admin hierarchy for role changes and account protection", async () => {
+    const superadminTarget = await adminFetch(ctx.server.apiUrl, `/api/admin/users/${admin.user.id}`, admin.token, {
+      method: "PATCH",
+      body: JSON.stringify({ role: "user" }),
+    });
+    expect(superadminTarget.status).toBe(400);
+
+    const superadminDisable = await adminFetch(ctx.server.apiUrl, `/api/admin/users/${admin.user.id}`, admin.token, {
+      method: "PATCH",
+      body: JSON.stringify({ disabled: true }),
+    });
+    expect(superadminDisable.status).toBe(403);
+
+    const promote = await adminFetch(ctx.server.apiUrl, `/api/admin/users/${member.user.id}`, admin.token, {
+      method: "PATCH",
+      body: JSON.stringify({ role: "admin" }),
+    });
+    expect(promote.status).toBe(200);
+    expect(((await promote.json()) as { user: { role: string } }).user.role).toBe("admin");
+
+    const adminDemoteSuper = await adminFetch(ctx.server.apiUrl, `/api/admin/users/${admin.user.id}`, member.token, {
+      method: "PATCH",
+      body: JSON.stringify({ role: "user" }),
+    });
+    expect(adminDemoteSuper.status).toBe(403);
+
+    const adminDemoteSelf = await adminFetch(ctx.server.apiUrl, `/api/admin/users/${member.user.id}`, member.token, {
+      method: "PATCH",
+      body: JSON.stringify({ role: "user" }),
+    });
+    expect(adminDemoteSelf.status).toBe(403);
+
+    const adminDisableSuper = await adminFetch(ctx.server.apiUrl, `/api/admin/users/${admin.user.id}`, member.token, {
+      method: "PATCH",
+      body: JSON.stringify({ disabled: true }),
+    });
+    expect(adminDisableSuper.status).toBe(403);
+
+    const normalUser = await registerAndSignIn(ctx.server.apiUrl, "role-target@example.com", "Role Target");
+    const adminPromote = await adminFetch(ctx.server.apiUrl, `/api/admin/users/${normalUser.user.id}`, member.token, {
+      method: "PATCH",
+      body: JSON.stringify({ role: "admin" }),
+    });
+    expect(adminPromote.status).toBe(403);
+
+    const demote = await adminFetch(ctx.server.apiUrl, `/api/admin/users/${member.user.id}`, admin.token, {
+      method: "PATCH",
+      body: JSON.stringify({ role: "user" }),
+    });
+    expect(demote.status).toBe(200);
+    expect(((await demote.json()) as { user: { role: string } }).user.role).toBe("user");
+
+    const deniedAfterDemote = await adminFetch(ctx.server.apiUrl, "/api/admin/stats", member.token);
+    expect(deniedAfterDemote.status).toBe(403);
   });
 
   it("serves unified login portal for landing, register and admin pages plus public info", async () => {
@@ -184,7 +240,7 @@ describe("public pages, admin backend and account management", () => {
       }[];
     };
     const adminEntry = body.users.find((user) => user.userId === admin.user.id);
-    expect(adminEntry?.role).toBe("admin");
+    expect(adminEntry?.role).toBe("superadmin");
     expect(adminEntry?.localAccount).toBe(true);
     expect(adminEntry?.roomCount).toBeGreaterThanOrEqual(1);
     expect(adminEntry?.totalBytes).toBeGreaterThan(0);

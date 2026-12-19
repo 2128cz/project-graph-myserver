@@ -220,7 +220,7 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
   app.get("/api/user/me", async (request) => {
     const user = await requireUser(request, verifier);
     const meta = userStore.getUser(user.id) ?? userStore.ensureUser(user);
-    return { user, meta, isAdmin: meta.role === "admin" && !meta.disabled };
+    return { user, meta, isAdmin: (meta.role === "admin" || meta.role === "superadmin") && !meta.disabled };
   });
 
   app.get("/api/user/rooms", async (request) => {
@@ -344,34 +344,32 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
   });
 
   app.post<{ Params: { userId: string } }>("/api/admin/users/:userId/reset-password", async (request) => {
-    await requireAdmin(request);
+    const actor = await requireAdmin(request);
     const input = parseBody(resetPasswordSchema, parseJsonBody(request.body));
     const generated = !input.newPassword;
     const password = input.newPassword ?? generatePassword();
-    await userStore.resetLocalPassword(request.params.userId, password);
-    logger.info("admin", "重置用户密码", { userId: request.params.userId, generated });
+    await userStore.resetLocalPassword(actor.id, request.params.userId, password);
+    logger.info("admin", "重置用户密码", { userId: request.params.userId, actorId: actor.id, generated });
     verifier.clear?.();
     return { ok: true, generated, temporaryPassword: generated ? password : undefined };
   });
 
   app.patch<{ Params: { userId: string } }>("/api/admin/users/:userId", async (request) => {
-    await requireAdmin(request);
+    const actor = await requireAdmin(request);
     const input = parseBody(updateUserSchema, parseJsonBody(request.body));
     if (input.disabled === undefined && input.role === undefined && input.name === undefined) {
       throw new RoomError(400, "没有需要更新的字段");
     }
-    if (!userStore.getUser(request.params.userId)) throw new RoomError(404, "用户不存在");
-    if (input.name !== undefined) userStore.renameUser(request.params.userId, input.name);
-    if (input.role !== undefined) userStore.setRole(request.params.userId, input.role);
-    if (input.disabled !== undefined) userStore.setDisabled(request.params.userId, input.disabled);
+    const updated = userStore.updateUser(actor.id, request.params.userId, input);
     logger.info("admin", "更新用户信息", {
       userId: request.params.userId,
+      actorId: actor.id,
       fields: Object.keys(input).join(","),
       role: input.role,
       disabled: input.disabled,
     });
     verifier.clear?.();
-    return { user: userStore.getUser(request.params.userId) };
+    return { user: updated };
   });
 
   app.get("/api/admin/releases", async (request) => {

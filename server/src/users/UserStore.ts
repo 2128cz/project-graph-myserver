@@ -5,7 +5,7 @@ import type { AuthUser } from "../auth/session";
 import { ensureDir } from "../storage/jsonStore";
 import { RoomError } from "../rooms/RoomManager";
 
-export type UserRole = "admin" | "user";
+export type UserRole = "superadmin" | "admin" | "user";
 export type AuthProvider = "local" | "official";
 
 export interface UserMeta {
@@ -48,7 +48,7 @@ function toMeta(row: UserMetaRow): UserMeta {
     userId: row.userId,
     email: row.email,
     name: row.name,
-    role: row.role === "admin" ? "admin" : "user",
+    role: row.role === "superadmin" ? "superadmin" : row.role === "admin" ? "admin" : "user",
     provider: row.provider === "local" ? "local" : "official",
     disabled: row.disabled !== 0,
     createdAt: row.createdAt,
@@ -64,6 +64,7 @@ export class UserStore {
     this.db = new DatabaseSync(metaDbPath);
     this.db.exec(META_SCHEMA_SQL);
     this.bootstrapExistingLocalUsers();
+    this.ensureSuperAdmin();
   }
 
   close(): void {
@@ -99,17 +100,29 @@ export class UserStore {
     }
   }
 
+  private ensureSuperAdmin(): void {
+    const existing = this.db.prepare("select 1 as ok from user_meta where role = ? limit 1").get("superadmin");
+    if (existing) return;
+    const firstLocal = this.db
+      .prepare("select userId from user_meta where provider = ? order by createdAt asc limit 1")
+      .get("local") as { userId?: string } | undefined;
+    if (!firstLocal?.userId) return;
+    this.db
+      .prepare("update user_meta set role = ?, updatedAt = ? where userId = ?")
+      .run("superadmin", Date.now(), firstLocal.userId);
+  }
+
   private countAdmins(): number {
-    const row = this.db.prepare("select count(*) as count from user_meta where role = ?").get("admin") as
-      | { count?: number }
-      | undefined;
+    const row = this.db
+      .prepare("select count(*) as count from user_meta where role in ('admin', 'superadmin')")
+      .get() as { count?: number } | undefined;
     return Number(row?.count ?? 0);
   }
 
   private insertUser(user: AuthUser, createdAt = Date.now()): UserMeta {
     const now = Date.now();
     const provider: AuthProvider = this.hasLocalAccount(user.id) ? "local" : "official";
-    const role: UserRole = provider === "local" && this.countAdmins() === 0 ? "admin" : "user";
+    const role: UserRole = provider === "local" && this.countAdmins() === 0 ? "superadmin" : "user";
     this.db
       .prepare(
         "insert or ignore into user_meta (userId, email, name, role, provider, disabled, createdAt, updatedAt) values (?, ?, ?, ?, ?, 0, ?, ?)",
@@ -150,48 +163,65 @@ export class UserStore {
 
   isAdmin(userId: string): boolean {
     const meta = this.getUser(userId);
-    return meta?.role === "admin" && !meta.disabled;
+    return (meta?.role === "admin" || meta?.role === "superadmin") && !meta.disabled;
   }
 
   isDisabled(userId: string): boolean {
     return this.getUser(userId)?.disabled === true;
   }
 
-  setDisabled(userId: string, disabled: boolean): UserMeta {
-    const meta = this.getUser(userId);
-    if (!meta) throw new RoomError(404, "用户不存在");
-    if (disabled && meta.role === "admin" && this.countAdmins() <= 1) {
-      throw new RoomError(400, "不能停用唯一的管理员账号");
+  private requireActorAdmin(actorId: string): UserMeta {
+    const actor = this.getUser(actorId);
+    if (!actor || actor.disabled || (actor.role !== "admin" && actor.role !== "superadmin")) {
+      throw new RoomError(403, "需要管理员权限");
     }
-    this.db
-      .prepare("update user_meta set disabled = ?, updatedAt = ? where userId = ?")
-      .run(disabled ? 1 : 0, Date.now(), userId);
-    if (disabled) this.revokeSessions(userId);
-    return this.getUser(userId)!;
+    return actor;
   }
 
-  setRole(userId: string, role: UserRole): UserMeta {
-    const meta = this.getUser(userId);
-    if (!meta) throw new RoomError(404, "用户不存在");
-    if (role === "user" && meta.role === "admin" && this.countAdmins() <= 1) {
-      throw new RoomError(400, "不能降级唯一的管理员账号");
+  private assertCanManage(actor: UserMeta, target: UserMeta, action: string): void {
+    if (target.role === "superadmin") {
+      throw new RoomError(403, `不能${action}超级管理员`);
     }
-    this.db.prepare("update user_meta set role = ?, updatedAt = ? where userId = ?").run(role, Date.now(), userId);
-    return this.getUser(userId)!;
+    if (actor.role === "admin" && target.role === "admin") {
+      throw new RoomError(403, `管理员不能${action}其他管理员`);
+    }
   }
 
-  renameUser(userId: string, name: string): UserMeta {
-    const meta = this.getUser(userId);
-    if (!meta) throw new RoomError(404, "用户不存在");
-    const trimmed = name.trim();
-    if (!trimmed) throw new RoomError(400, "昵称不能为空");
-    this.db.prepare("update user_meta set name = ?, updatedAt = ? where userId = ?").run(trimmed, Date.now(), userId);
-    if (this.authDb) {
-      try {
-        this.authDb.prepare("update user set name = ?, updatedAt = ? where id = ?").run(trimmed, Date.now(), userId);
-      } catch {
-        // 官方账号仅保存本地显示名
+  updateUser(
+    actorId: string,
+    userId: string,
+    patch: { disabled?: boolean; role?: "admin" | "user"; name?: string },
+  ): UserMeta {
+    const actor = this.requireActorAdmin(actorId);
+    const target = this.getUser(userId);
+    if (!target) throw new RoomError(404, "用户不存在");
+    if (patch.role !== undefined) {
+      if (actor.role !== "superadmin") throw new RoomError(403, "只有超级管理员可以调整用户角色");
+      if (target.role === "superadmin") throw new RoomError(400, "不能修改超级管理员的角色");
+    }
+    if (patch.name !== undefined) this.assertCanManage(actor, target, "重命名");
+    if (patch.disabled !== undefined) this.assertCanManage(actor, target, "禁用或启用");
+    const trimmedName = patch.name !== undefined ? patch.name.trim() : undefined;
+    if (trimmedName !== undefined && !trimmedName) throw new RoomError(400, "昵称不能为空");
+    const now = Date.now();
+    if (trimmedName !== undefined) {
+      this.db.prepare("update user_meta set name = ?, updatedAt = ? where userId = ?").run(trimmedName, now, userId);
+      if (this.authDb) {
+        try {
+          this.authDb.prepare("update user set name = ?, updatedAt = ? where id = ?").run(trimmedName, now, userId);
+        } catch {
+          // 官方账号仅保存本地显示名
+        }
       }
+    }
+    if (patch.role !== undefined) {
+      this.db.prepare("update user_meta set role = ?, updatedAt = ? where userId = ?").run(patch.role, now, userId);
+    }
+    if (patch.disabled !== undefined) {
+      this.db
+        .prepare("update user_meta set disabled = ?, updatedAt = ? where userId = ?")
+        .run(patch.disabled ? 1 : 0, now, userId);
+      if (patch.disabled) this.revokeSessions(userId);
     }
     return this.getUser(userId)!;
   }
@@ -205,9 +235,11 @@ export class UserStore {
     }
   }
 
-  async resetLocalPassword(userId: string, newPassword: string): Promise<void> {
+  async resetLocalPassword(actorId: string, userId: string, newPassword: string): Promise<void> {
+    const actor = this.requireActorAdmin(actorId);
     const meta = this.getUser(userId);
     if (!meta) throw new RoomError(404, "用户不存在");
+    this.assertCanManage(actor, meta, "重置密码");
     if (!this.authDb || !this.hasLocalAccount(userId)) {
       throw new RoomError(400, "该账号为官方账号，请到官方平台重置密码");
     }

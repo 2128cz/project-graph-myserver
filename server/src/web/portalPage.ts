@@ -81,6 +81,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
 
   .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid #cbd5e1; background: #f8fafc; margin-right: 4px; color: #334155; white-space: nowrap; }
   .pill.admin { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+  .pill.superadmin { background: #ede9fe; border-color: #a78bfa; color: #5b21b6; }
   .pill.ok { background: #dcfce7; border-color: #86efac; color: #166534; }
   .pill.warn { background: #fee2e2; border-color: #fca5a5; color: var(--danger); }
   .cell-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
@@ -201,7 +202,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
             <button type="submit" class="primary auth-submit" id="registerBtn">注册并登录</button>
           </form>
           <div id="authError" class="error-box hidden" style="margin-top:12px;margin-bottom:0"></div>
-          <div class="auth-hint hidden" id="authHint">当前服务器还没有任何账户，首个注册的本地账号将自动成为管理员。</div>
+          <div class="auth-hint hidden" id="authHint">当前服务器还没有任何账户，首个注册的本地账号将自动成为超级管理员。</div>
         </div>
       </section>
 
@@ -257,6 +258,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     me: null,
     meta: null,
     isAdmin: false,
+    isSuperAdmin: false,
     serverName: "Project Graph 协作服务器",
     serverInfo: null,
     view: "auth",
@@ -337,6 +339,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     if (role === "owner") return "房主";
     if (role === "editor") return "可编辑";
     if (role === "viewer") return "只读";
+    if (role === "superadmin") return "超级管理员";
     if (role === "admin") return "管理员";
     return String(role || "");
   }
@@ -478,6 +481,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     state.me = me.user;
     state.meta = me.meta;
     state.isAdmin = Boolean(me.isAdmin);
+    state.isSuperAdmin = Boolean(me.meta && me.meta.role === "superadmin");
     var data = await api("/api/user/rooms");
     state.rooms = data.rooms || [];
     renderRooms();
@@ -588,7 +592,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     var email = meta.email || (state.me && state.me.email) || "";
     var html = '<div class="settings-account">' + avatarHtml({ name: name, email: email }, false, false) +
       '<div><div class="settings-account-name">' + esc(name) + '</div><div class="muted">' + esc(email) + "</div>" +
-      '<div style="margin-top:4px">' + (state.isAdmin ? '<span class="pill admin">管理员</span>' : '<span class="pill">普通用户</span>') + "</div></div></div>";
+      '<div style="margin-top:4px">' + (state.isSuperAdmin ? '<span class="pill superadmin">超级管理员</span>' : state.isAdmin ? '<span class="pill admin">管理员</span>' : '<span class="pill">普通用户</span>') + "</div></div></div>";
     html += '<div class="settings-group-title">页面</div>';
     html += '<a class="settings-item" href="/">我的画布 <span>→</span></a>';
     if (state.isAdmin) {
@@ -714,6 +718,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     state.me = null;
     state.meta = null;
     state.isAdmin = false;
+    state.isSuperAdmin = false;
     state.rooms = [];
     state.admin = { stats: null, rooms: [], users: [], releases: [], tab: "overview", loaded: false };
     closeSettings();
@@ -741,12 +746,15 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       if (error.status === 401) {
         localStorage.removeItem(TOKEN_KEY);
         state.me = null;
+        state.isAdmin = false;
+        state.isSuperAdmin = false;
         showAuth("login");
         flash("登录已过期，请重新登录。", true);
         return;
       }
       if (error.status === 403) {
         state.isAdmin = false;
+        state.isSuperAdmin = false;
         if (location.pathname === "/admin") history.replaceState(null, "", "/");
         showPortal();
         flash("当前账号没有管理员权限，已进入我的画布。", true);
@@ -832,25 +840,40 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     document.getElementById("adminContent").innerHTML = html;
   }
   function renderAdminUsers() {
+    var viewerIsSuper = Boolean(state.meta && state.meta.role === "superadmin");
     var html = '<div class="card"><div class="table-wrap"><table><thead><tr><th>用户</th><th>角色 / 类型</th><th>状态</th><th>名下画布</th><th>操作</th></tr></thead><tbody>';
     if (state.admin.users.length === 0) html += '<tr><td colspan="5" class="muted">暂无用户</td></tr>';
     state.admin.users.forEach(function (user) {
       var roomsHtml = (user.rooms || []).length === 0 ? '<span class="muted">无</span>' : (user.rooms || []).map(function (room) {
         return "<div>" + esc(room.title) + "（" + esc(room.roomCode) + "）· " + formatSize(room.totalBytes) + (room.listed ? " · 公开" : "") + "</div>";
       }).join("");
+      var rolePill = user.role === "superadmin" ? '<span class="pill superadmin">超级管理员</span>' :
+        user.role === "admin" ? '<span class="pill admin">管理员</span>' : '<span class="pill">普通用户</span>';
+      var manageable = viewerIsSuper ? user.role !== "superadmin" : user.role === "user";
+      var canChangeRole = viewerIsSuper && user.role !== "superadmin";
+      var actions = "";
+      if (manageable) {
+        actions += user.localAccount
+          ? '<button class="small" data-action="reset-password" data-user-id="' + esc(user.userId) + '">重置密码</button>'
+          : '<span class="muted">官方账号请在官方平台重置</span><br />';
+        actions += '<button class="small" data-action="toggle-disabled" data-user-id="' + esc(user.userId) + '" data-disabled="' + (user.disabled ? "1" : "0") + '">' + (user.disabled ? "启用" : "禁用") + "</button>";
+        actions += '<button class="small" data-action="rename-user" data-user-id="' + esc(user.userId) + '" data-name="' + esc(user.name || "") + '">改名</button>';
+      }
+      if (canChangeRole) {
+        actions += '<button class="small" data-action="toggle-role" data-user-id="' + esc(user.userId) + '" data-role="' + esc(user.role) + '">' + (user.role === "admin" ? "降为普通用户" : "设为管理员") + "</button>";
+      } else if (user.role === "superadmin") {
+        actions += '<span class="muted">超级管理员不可降级</span>';
+      } else if (!viewerIsSuper && user.role === "admin") {
+        actions += '<span class="muted">仅超级管理员可调整角色</span>';
+      }
+      if (!actions) actions = '<span class="muted">无权限操作</span>';
       html += "<tr><td><strong>" + esc(user.name || "—") + "</strong><br />" + esc(user.email) +
         '<br /><span class="muted">' + esc(user.userId) + "</span></td>" +
-        "<td>" + (user.role === "admin" ? '<span class="pill admin">管理员</span>' : '<span class="pill">普通用户</span>') +
-        '<span class="pill">' + (user.provider === "local" ? "本地账号" : "官方账号") + "</span></td>" +
+        "<td>" + rolePill + '<span class="pill">' + (user.provider === "local" ? "本地账号" : "官方账号") + "</span></td>" +
         "<td>" + (user.disabled ? '<span class="pill warn">已禁用</span>' : '<span class="pill ok">正常</span>') +
         '<br /><span class="muted">注册：' + formatTime(user.createdAt) + "</span></td>" +
         "<td>" + user.roomCount + " 个 · " + formatSize(user.totalBytes) + "<br />" + roomsHtml + "</td>" +
-        "<td>" +
-        (user.localAccount ? '<button class="small" data-action="reset-password" data-user-id="' + esc(user.userId) + '">重置密码</button>' : '<span class="muted">官方账号请在官方平台重置</span><br />') +
-        '<button class="small" data-action="toggle-disabled" data-user-id="' + esc(user.userId) + '" data-disabled="' + (user.disabled ? "1" : "0") + '">' + (user.disabled ? "启用" : "禁用") + "</button>" +
-        '<button class="small" data-action="toggle-role" data-user-id="' + esc(user.userId) + '" data-role="' + esc(user.role) + '">' + (user.role === "admin" ? "降为普通用户" : "设为管理员") + "</button>" +
-        '<button class="small" data-action="rename-user" data-user-id="' + esc(user.userId) + '" data-name="' + esc(user.name || "") + '">改名</button>' +
-        "</td></tr>";
+        '<td><div class="actions" style="margin-top:0">' + actions + "</div></td></tr>";
     });
     html += "</tbody></table></div></div>";
     document.getElementById("adminContent").innerHTML = html;
@@ -909,6 +932,8 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   function handleAuthExpired() {
     localStorage.removeItem(TOKEN_KEY);
     state.me = null;
+    state.isAdmin = false;
+    state.isSuperAdmin = false;
     showAuth("login");
     flash("登录已过期，请重新登录。", true);
   }
@@ -949,7 +974,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         var uid2 = target.getAttribute("data-user-id");
         var role = target.getAttribute("data-role");
         var nextRole = role === "admin" ? "user" : "admin";
-        if (!confirm("确定将角色修改为 " + nextRole + " 吗？")) return;
+        if (!confirm("确定将该用户角色修改为「" + (nextRole === "admin" ? "管理员" : "普通用户") + "」吗？")) return;
         await api("/api/admin/users/" + encodeURIComponent(uid2), { method: "PATCH", body: { role: nextRole } });
         await loadAdminAll();
       } else if (action === "rename-user") {

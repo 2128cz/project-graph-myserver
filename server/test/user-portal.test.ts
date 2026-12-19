@@ -84,7 +84,7 @@ describe("user portal, canvas management and server backups", () => {
     expect(ownerMe.status).toBe(200);
     const ownerMeBody = (await ownerMe.json()) as { isAdmin: boolean; meta: { role: string } };
     expect(ownerMeBody.isAdmin).toBe(true);
-    expect(ownerMeBody.meta.role).toBe("admin");
+    expect(ownerMeBody.meta.role).toBe("superadmin");
 
     const visitorMe = await portalFetch(ctx.server.apiUrl, "/api/user/me", visitor.token);
     const visitorMeBody = (await visitorMe.json()) as { isAdmin: boolean; meta: { role: string } };

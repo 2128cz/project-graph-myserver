@@ -1,91 +1,3 @@
-export const LANDING_PAGE_HTML = `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Project Graph 协作服务器</title>
-<style>
-  body { font-family: system-ui, sans-serif; max-width: 860px; margin: 40px auto; padding: 0 16px; color: #111; line-height: 1.6; }
-  h1 { font-size: 22px; margin-bottom: 4px; }
-  h2 { font-size: 16px; margin-top: 28px; }
-  .muted { color: #666; font-size: 14px; }
-  nav a { margin-right: 14px; color: #2563eb; text-decoration: none; }
-  ul { padding-left: 18px; }
-  li { margin: 6px 0; }
-  .meta { color: #666; font-size: 12px; margin-left: 8px; }
-  .card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 16px; margin-top: 12px; }
-</style>
-</head>
-<body>
-  <h1 id="serverName">Project Graph 协作服务器</h1>
-  <p class="muted" id="serverInfo">加载中...</p>
-  <nav>
-    <a href="/admin">管理后台</a>
-    <a href="/register">注册账号</a>
-    <a href="/api/public/rooms">公开画布（JSON）</a>
-  </nav>
-
-  <h2>下载客户端</h2>
-  <div id="downloads" class="card">加载中...</div>
-
-  <h2>公开画布</h2>
-  <div id="rooms" class="card">加载中...</div>
-
-  <p class="muted" style="margin-top:32px">在 Project Graph 桌面端「设置 → 账户」中将服务器地址配置为本服务即可注册/登录并协作。</p>
-
-  <script>
-    (function () {
-      function esc(value) {
-        return String(value == null ? "" : value)
-          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-      }
-      function formatSize(bytes) {
-        if (bytes < 1024) return bytes + " B";
-        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
-        if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + " MB";
-        return (bytes / 1024 / 1024 / 1024).toFixed(2) + " GB";
-      }
-      fetch("/api/public/info").then(function (r) { return r.json(); }).then(function (info) {
-        document.getElementById("serverName").textContent = info.name || "Project Graph 协作服务器";
-        document.title = info.name || "Project Graph 协作服务器";
-        document.getElementById("serverInfo").textContent =
-          "认证模式：" + info.authMode + " · " + (info.registrationOpen ? "开放注册" : "仅验证官方账号");
-        var box = document.getElementById("downloads");
-        if (!info.downloads || info.downloads.length === 0) {
-          box.textContent = "暂无可下载文件（管理员可在管理后台上传）。";
-          return;
-        }
-        var html = "<ul>";
-        info.downloads.forEach(function (file) {
-          html += '<li><a href="/downloads/' + encodeURIComponent(file.name) + '">' + esc(file.name) + "</a>" +
-            '<span class="meta">' + formatSize(file.size) + " · " + new Date(file.updatedAt).toLocaleString() + "</span></li>";
-        });
-        html += "</ul>";
-        box.innerHTML = html;
-      }).catch(function (error) {
-        document.getElementById("downloads").textContent = "加载失败：" + String(error);
-      });
-      fetch("/api/public/rooms").then(function (r) { return r.json(); }).then(function (data) {
-        var box = document.getElementById("rooms");
-        var rooms = data.rooms || [];
-        if (rooms.length === 0) { box.textContent = "暂无公开画布。"; return; }
-        var html = "<ul>";
-        rooms.forEach(function (room) {
-          html += "<li><strong>" + esc(room.title) + "</strong>（房间号：" + esc(room.roomCode) + "）" +
-            '<span class="meta">房主：' + esc(room.ownerName || "—") + " · 在线 " + room.onlineCount +
-            " · " + (room.requiresPassword ? "需要密码" : "无需密码") + " · v" + room.version + "</span></li>";
-        });
-        html += "</ul>";
-        box.innerHTML = html;
-      }).catch(function (error) {
-        document.getElementById("rooms").textContent = "加载失败：" + String(error);
-      });
-    })();
-  </script>
-</body>
-</html>`;
-
 export const ADMIN_PAGE_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -137,6 +49,7 @@ export const ADMIN_PAGE_HTML = `<!doctype html>
     <header>
       <h1>Project Graph 协作服务器管理后台</h1>
       <span id="whoami" class="muted"></span>
+      <a href="/" style="font-size:13px;color:#2563eb">返回我的画布</a>
       <button id="refreshBtn">刷新</button>
       <button id="logoutBtn" class="danger">退出</button>
     </header>
@@ -157,7 +70,7 @@ export const ADMIN_PAGE_HTML = `<!doctype html>
 
   <script>
     (function () {
-      var TOKEN_KEY = "pg_admin_token";
+      var TOKEN_KEY = "pg_user_token";
       var state = { stats: null, rooms: [], users: [], releases: [], tab: "overview" };
 
       function esc(value) {
@@ -190,7 +103,9 @@ export const ADMIN_PAGE_HTML = `<!doctype html>
         var body = null;
         try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
         if (!response.ok) {
-          throw new Error(typeof body === "object" && body && body.error ? body.error : text || ("HTTP " + response.status));
+          var apiError = new Error(typeof body === "object" && body && body.error ? body.error : text || ("HTTP " + response.status));
+          apiError.status = response.status;
+          throw apiError;
         }
         return body;
       }
@@ -234,8 +149,10 @@ export const ADMIN_PAGE_HTML = `<!doctype html>
           showApp(me);
           await loadAll();
         } catch (error) {
-          localStorage.removeItem(TOKEN_KEY);
-          showLogin("无法访问管理后台：" + (error.message || String(error)));
+          if (error.status === 401) localStorage.removeItem(TOKEN_KEY);
+          showLogin(error.status === 403
+            ? "当前账号没有管理员权限，请使用管理员账号登录。"
+            : ("无法访问管理后台：" + (error.message || String(error))));
         }
       }
 

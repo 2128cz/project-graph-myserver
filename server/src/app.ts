@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { registerAdminAndPublicRoutes } from "./admin/routes";
 import { AttachmentStore } from "./attachments/AttachmentStore";
 import { createAuth, type AuthInstance } from "./auth/betterAuth";
+import { BackupStore } from "./backups/BackupStore";
 import { registerAuthRoutes } from "./auth/routes";
 import { createAuthVerifier, withUserStore, withVerifierCache, type AuthVerifier } from "./auth/session";
 import { registerCloudRoutes } from "./cloud";
@@ -23,6 +24,7 @@ export interface RunningServer {
   collabUrl: string;
   roomManager: RoomManager;
   attachmentStore: AttachmentStore;
+  backupStore: BackupStore;
   registry: PresenceRegistry;
   verifier: AuthVerifier;
   userStore: UserStore;
@@ -42,6 +44,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   const registry = new PresenceRegistry();
   const stats = new StatsCollector();
   const releaseStore = new ReleaseStore(config.dataDir);
+  const backupStore = new BackupStore(config.dataDir);
 
   let auth: AuthInstance | undefined;
   let authDb: ReturnType<typeof createAuth>["db"] | undefined;
@@ -84,6 +87,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     verifier,
     roomManager,
     attachmentStore,
+    backupStore,
     registry,
     userStore,
     releaseStore,
@@ -114,6 +118,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     collabUrl: apiBaseUrl(config, collabPort),
     roomManager,
     attachmentStore,
+    backupStore,
     registry,
     verifier,
     userStore,

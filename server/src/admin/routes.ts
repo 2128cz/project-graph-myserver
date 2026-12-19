@@ -144,6 +144,7 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
     authMode: config.authMode,
     localAuthEnabled: config.authMode !== "remote",
     registrationOpen: config.authMode !== "remote",
+    hasUsers: userStore.listUsers().length > 0,
     downloads: releaseStore.list(),
   }));
 

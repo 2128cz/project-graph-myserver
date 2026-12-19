@@ -67,9 +67,10 @@ describe("public pages, admin backend and account management", () => {
     expect(adminHtml).not.toContain("管理后台登录");
 
     const info = await fetch(`${ctx.server.apiUrl}/api/public/info`);
-    const infoBody = (await info.json()) as { name: string; authMode: string; downloads: unknown[] };
+    const infoBody = (await info.json()) as { name: string; authMode: string; downloads: unknown[]; hasUsers: boolean };
     expect(infoBody.name).toBe("Project Graph 协作服务器");
     expect(infoBody.authMode).toBe("local");
+    expect(infoBody.hasUsers).toBe(true);
     expect(Array.isArray(infoBody.downloads)).toBe(true);
   });
 

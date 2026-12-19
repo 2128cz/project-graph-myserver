@@ -194,7 +194,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
             <button type="submit" class="primary auth-submit" id="registerBtn">注册并登录</button>
           </form>
           <div id="authError" class="error-box hidden" style="margin-top:12px;margin-bottom:0"></div>
-          <div class="auth-hint" id="authHint">首个在本服务器注册的本地账号将自动成为管理员；普通用户与管理员共用此登录入口。</div>
+          <div class="auth-hint hidden" id="authHint">当前服务器还没有任何账户，首个注册的本地账号将自动成为管理员。</div>
         </div>
       </section>
 
@@ -372,6 +372,8 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     setText("serverName", state.serverName);
     document.title = state.serverName;
     setText("serverInfo", "认证模式：" + info.authMode + " · " + (info.registrationOpen ? "开放注册" : "仅官方账号登录"));
+    var hint = document.getElementById("authHint");
+    if (hint) hint.classList.toggle("hidden", info.hasUsers !== false);
     var box = document.getElementById("downloads");
     if (!info.downloads || info.downloads.length === 0) {
       box.textContent = "暂无可下载文件（管理员可在管理后台上传）。";
@@ -691,6 +693,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       await refreshUser();
       document.getElementById("registerPassword").value = "";
       enterAfterAuth();
+      loadPublic();
       flash("注册成功，已自动登录。");
     } catch (error) {
       showAuthError("注册失败：" + (error.message || String(error)));
@@ -708,6 +711,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     state.admin = { stats: null, rooms: [], users: [], releases: [], tab: "overview", loaded: false };
     closeSettings();
     showAuth("login");
+    loadPublic();
     flash("已退出登录。");
   }
   async function loadAdminAll() {

@@ -80,8 +80,8 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
     conn.sessionId = "";
   }
 
-  function sendError(conn: WsConnection, message: string): void {
-    conn.send({ type: "error", message });
+  function sendError(conn: WsConnection, message: string, code?: string): void {
+    conn.send({ type: "error", message, ...(code ? { code } : {}) });
   }
 
   async function handleClientMessage(conn: WsConnection, text: string): Promise<void> {
@@ -89,12 +89,19 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
     try {
       json = JSON.parse(text);
     } catch {
-      sendError(conn, "无效的消息格式");
+      sendError(conn, "无效的消息格式", "invalid_json");
       return;
     }
     const parsed = clientMessageSchema.safeParse(json);
     if (!parsed.success) {
-      sendError(conn, "无效的消息格式");
+      logger.warn("ws", "消息格式校验失败", {
+        connId: conn.connId,
+        issues: parsed.error.issues.slice(0, 5).map((issue) => ({
+          path: issue.path.join("."),
+          message: issue.message,
+        })),
+      });
+      sendError(conn, "无效的消息格式", "invalid_message");
       return;
     }
     conn.lastActiveAt = Date.now();
@@ -175,6 +182,8 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
           editRequests: room.data.editRequests.map((item) => ({ ...item })),
           chatHistory: roomManager.listChat(room.roomId),
           locks: roomManager.locks.list(room.roomId),
+          protocolVersion: 2,
+          capabilities: { locks: true, reconcile: true },
         });
         return;
       }

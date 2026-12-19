@@ -20,7 +20,15 @@ import {
   type RoomSummary,
 } from "./Room";
 import { hashRoomPassword, verifyRoomPassword } from "./roomPassword";
-import { diffStageMap, isStageMapDoc, isValidDelta, patchStageMap, type StageMapDoc } from "./stageMap";
+import {
+  diffStageMap,
+  findDanglingStageRefs,
+  isStageMapDoc,
+  isValidDelta,
+  normalizeStageMapDoc,
+  patchStageMap,
+  type StageMapDoc,
+} from "./stageMap";
 import {
   changedStagePaths,
   deepEqual,
@@ -209,6 +217,9 @@ export class RoomManager {
         continue;
       }
       if (!raw || !ROOM_ID_RE.test(raw.roomId) || !isStageMapDoc(raw.stage)) continue;
+      const normalizedStage = normalizeStageMapDoc(raw.stage);
+      const stageRepaired = !deepEqual(raw.stage, normalizedStage);
+      raw.stage = normalizedStage;
       const data = normalizeRoomData(raw);
       if (this.codeIndex.has(data.roomCode) && this.codeIndex.get(data.roomCode) !== data.roomId) {
         let candidate = "room-" + data.roomId.slice(0, 8);
@@ -222,7 +233,7 @@ export class RoomManager {
       this.rooms.set(room.roomId, room);
       this.inviteIndex.set(room.data.inviteCode, room.roomId);
       this.codeIndex.set(room.data.roomCode, room.roomId);
-      if (raw.roomCode !== data.roomCode || raw.title !== data.title) {
+      if (stageRepaired || raw.roomCode !== data.roomCode || raw.title !== data.title) {
         this.persist(room);
       }
     }
@@ -278,6 +289,11 @@ export class RoomManager {
     if (!isStageMapDoc(input.stage)) {
       throw new RoomError(400, "stage 格式不正确");
     }
+    const normalizedStage = normalizeStageMapDoc(input.stage);
+    const dangling = findDanglingStageRefs(normalizedStage);
+    if (dangling.length > 0) {
+      throw new RoomError(400, `stage 包含无效的对象引用：${dangling[0].uuid}`);
+    }
     let inviteCode = createInviteCode();
     while (this.inviteIndex.has(inviteCode)) {
       inviteCode = createInviteCode();
@@ -306,7 +322,7 @@ export class RoomManager {
       inviteCode,
       ownerId: user.id,
       version: 0,
-      stage: input.stage,
+      stage: normalizedStage,
       fieldMeta: {},
       tags: [...input.tags],
       references: input.references,
@@ -668,9 +684,18 @@ export class RoomManager {
     }
     let nextStage: StageMapDoc;
     try {
-      nextStage = patchStageMap(room.data.stage, delta);
+      nextStage = normalizeStageMapDoc(patchStageMap(room.data.stage, delta));
     } catch {
       return { ok: false, kind: "rejected", reason: "无效的编辑操作", serverVersion: room.version };
+    }
+    const dangling = findDanglingStageRefs(nextStage);
+    if (dangling.length > 0) {
+      return {
+        ok: false,
+        kind: "rejected",
+        reason: `编辑结果包含无效的对象引用：${dangling[0].uuid}`,
+        serverVersion: room.version,
+      };
     }
     const changedPaths = changedStagePaths(room.data.stage, nextStage);
     const objectIds = objectIdsFromPaths(changedPaths);
@@ -709,9 +734,18 @@ export class RoomManager {
     if (input.baseVersion < 0 || input.baseVersion > room.version) {
       throw new RoomError(400, "baseVersion 不正确");
     }
-    const baseStage = input.base;
-    const localStage = input.local;
+    const baseStage = normalizeStageMapDoc(input.base);
+    const localStage = normalizeStageMapDoc(input.local);
     const serverStage = room.data.stage;
+    for (const [label, stage] of [
+      ["base", baseStage],
+      ["local", localStage],
+    ] as const) {
+      const dangling = findDanglingStageRefs(stage);
+      if (dangling.length > 0) {
+        throw new RoomError(400, `${label} stage 包含无效的对象引用：${dangling[0].uuid}`);
+      }
+    }
     const localChangedPaths = changedStagePaths(baseStage, localStage);
     const serverChangedPaths = changedStagePaths(baseStage, serverStage);
     const localTagsChanged = Boolean(
@@ -813,6 +847,13 @@ export class RoomManager {
       }
     }
 
+    const normalizedMerged = normalizeStageMapDoc(merged);
+    const danglingMerged = findDanglingStageRefs(normalizedMerged);
+    if (danglingMerged.length > 0) {
+      throw new RoomError(400, `合并结果包含无效的对象引用：${danglingMerged[0].uuid}`);
+    }
+    merged.objects = normalizedMerged.objects;
+    merged.order = normalizedMerged.order;
     const changedPaths = changedStagePaths(serverStage, merged);
     const tagsChanged = !deepEqual(room.data.tags, nextTags);
     const refsChanged = !deepEqual(room.data.references, nextReferences);
@@ -890,6 +931,13 @@ export class RoomManager {
       const holder = denied[0].holder;
       return { ok: false, reason: "locked", message: `元素正被 ${holder.name || holder.userId} 编辑`, locks: denied };
     }
+    const normalizedNextStage = normalizeStageMapDoc(nextStage);
+    const danglingNext = findDanglingStageRefs(normalizedNextStage);
+    if (danglingNext.length > 0) {
+      throw new RoomError(400, `冲突处理结果包含无效的对象引用：${danglingNext[0].uuid}`);
+    }
+    nextStage.objects = normalizedNextStage.objects;
+    nextStage.order = normalizedNextStage.order;
     const changedPaths = changedStagePaths(room.data.stage, nextStage);
     const tagsChanged = !deepEqual(room.data.tags, nextTags);
     const refsChanged = !deepEqual(room.data.references, nextReferences);

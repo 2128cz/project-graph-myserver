@@ -50,6 +50,10 @@ export function createTestConfig(dataDir: string, overrides: Partial<ServerConfi
       "https://tauri.localhost",
     ],
     serverName: "Project Graph 协作服务器",
+    publicApiUrl: null,
+    publicCollabUrl: null,
+    publicApiPort: 3000,
+    publicCollabPort: 3100,
     ...overrides,
   };
 }

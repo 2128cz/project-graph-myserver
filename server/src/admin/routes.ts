@@ -15,6 +15,7 @@ import { RoomError } from "../rooms/RoomManager";
 import type { StatsCollector } from "../stats/StatsCollector";
 import type { UserStore } from "../users/UserStore";
 import { PORTAL_PAGE_HTML } from "../web/portalPage";
+import { resolvePublicUrls } from "../web/publicUrl";
 
 export interface AdminRouteDeps {
   config: ServerConfig;
@@ -141,14 +142,20 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
     return PORTAL_PAGE_HTML;
   });
 
-  app.get("/api/public/info", async () => ({
-    name: config.serverName,
-    authMode: config.authMode,
-    localAuthEnabled: config.authMode !== "remote",
-    registrationOpen: config.authMode !== "remote",
-    hasUsers: userStore.listUsers().length > 0,
-    downloads: releaseStore.list(),
-  }));
+  app.get("/api/public/info", async (request) => {
+    const urls = resolvePublicUrls(config, { protocol: request.protocol, headers: request.headers });
+    return {
+      name: config.serverName,
+      serverName: config.serverName,
+      authMode: config.authMode,
+      localAuthEnabled: config.authMode !== "remote",
+      registrationOpen: config.authMode !== "remote",
+      hasUsers: userStore.listUsers().length > 0,
+      downloads: releaseStore.list(),
+      apiBaseUrl: urls.apiBaseUrl,
+      collabBaseUrl: urls.collabBaseUrl,
+    };
+  });
 
   app.get("/api/public/rooms", async () => ({
     rooms: roomManager.listPublicRooms().map((summary) => ({

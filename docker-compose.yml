@@ -11,6 +11,11 @@ services:
       HOST: 0.0.0.0
       API_PORT: "3000"
       COLLAB_PORT: "3100"
+      PUBLIC_API_PORT: ${API_HOST_PORT:-3000}
+      PUBLIC_COLLAB_PORT: ${COLLAB_HOST_PORT:-3100}
+      # 可选：反向代理或自定义公网地址时显式指定
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+      PUBLIC_COLLAB_URL: ${PUBLIC_COLLAB_URL:-}
       AUTH_MODE: ${AUTH_MODE:-hybrid}
       AUTH_BASE_URL: ${AUTH_BASE_URL:-http://localhost:3000}
       AUTH_VERIFY_URL: ${AUTH_VERIFY_URL:-https://hub.graphif.dev}

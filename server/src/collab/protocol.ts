@@ -44,6 +44,8 @@ export type ServerToClientMessage =
       editRequests: EditRequest[];
       chatHistory: ChatMessage[];
       locks?: ElementLock[];
+      protocolVersion?: number;
+      capabilities?: { locks?: boolean; reconcile?: boolean };
     }
   | { type: "op"; version: number; delta: unknown; from: string; opId: string }
   | {
@@ -70,7 +72,7 @@ export type ServerToClientMessage =
   | { type: "room_update"; room: RoomSummary }
   | { type: "member"; event: "join" | "leave" | "role"; member: CollabMember }
   | { type: "attachment"; attachmentId: string; contentType: string }
-  | { type: "error"; message: string }
+  | { type: "error"; message: string; code?: string }
   | { type: "pong" }
   | { type: "auth_ok"; user: { id: string; email: string; name: string } };
 

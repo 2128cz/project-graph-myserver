@@ -83,3 +83,112 @@ export function patchStageMap(doc: StageMapDoc, delta: unknown): StageMapDoc {
   }
   return patched;
 }
+
+function getSerializedUuid(value: unknown): string | null {
+  return isPlainObject(value) && typeof value._ === "string" && typeof value.uuid === "string" ? value.uuid : null;
+}
+
+/**
+ * 修复旧版客户端 stageArrayToMap 丢弃顶层 `$` 引用造成的嵌套模型未入 objects/order 问题：
+ * 将内联在父模型里的带 uuid 序列化对象提取为 objects 根对象，并把原位置改写为 `$u` 引用。
+ */
+export function normalizeStageMapDoc(input: StageMapDoc): StageMapDoc {
+  const sourceObjects = isPlainObject(input.objects) ? input.objects : {};
+  const order: string[] = [];
+  const orderSet = new Set<string>();
+  for (const uuid of input.order) {
+    if (typeof uuid === "string" && !orderSet.has(uuid)) {
+      orderSet.add(uuid);
+      order.push(uuid);
+    }
+  }
+  const objects: Record<string, unknown> = {};
+  const inProgress = new Set<string>();
+
+  function ensureOrder(uuid: string) {
+    if (!orderSet.has(uuid)) {
+      orderSet.add(uuid);
+      order.push(uuid);
+    }
+  }
+
+  function defineRoot(uuid: string, raw: unknown): unknown {
+    if (uuid in objects) return objects[uuid];
+    ensureOrder(uuid);
+    if (inProgress.has(uuid)) return { $u: uuid };
+    inProgress.add(uuid);
+    const rewritten = rewriteValue(raw, true);
+    inProgress.delete(uuid);
+    objects[uuid] = rewritten;
+    return rewritten;
+  }
+
+  function rewriteValue(value: unknown, root: boolean): unknown {
+    if (Array.isArray(value)) return value.map((item) => rewriteValue(item, false));
+    if (!isPlainObject(value)) return value;
+    if ("$u" in value && typeof value.$u === "string" && Object.keys(value).length === 1) {
+      return { $u: value.$u };
+    }
+    const modelUuid = getSerializedUuid(value);
+    if (modelUuid) {
+      if (!root) {
+        if (!(modelUuid in objects)) defineRoot(modelUuid, value);
+        else ensureOrder(modelUuid);
+        return { $u: modelUuid };
+      }
+      const result: Record<string, unknown> = {};
+      for (const [key, child] of Object.entries(value)) {
+        if (key === "customData" && value._ === "ExtensionEntity") {
+          result[key] = structuredClone(child);
+        } else if (key === "_" || key === "uuid") {
+          result[key] = child;
+        } else {
+          result[key] = rewriteValue(child, false);
+        }
+      }
+      return result;
+    }
+    const result: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value)) {
+      result[key] =
+        key === "customData" && value._ === "ExtensionEntity" ? structuredClone(child) : rewriteValue(child, false);
+    }
+    return result;
+  }
+
+  for (const [key, value] of Object.entries(sourceObjects)) {
+    const uuid = getSerializedUuid(value) ?? key;
+    defineRoot(uuid, value);
+  }
+  const validOrder = order.filter((uuid) => uuid in objects);
+  return { objects, order: validOrder };
+}
+
+export interface DanglingStageRef {
+  path: string;
+  uuid: string;
+}
+
+export function findDanglingStageRefs(doc: StageMapDoc): DanglingStageRef[] {
+  const dangling: DanglingStageRef[] = [];
+  const objects = isPlainObject(doc.objects) ? doc.objects : {};
+  const visit = (value: unknown, path: string) => {
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => visit(item, `${path}/${index}`));
+      return;
+    }
+    if (!isPlainObject(value)) return;
+    if ("$u" in value && typeof value.$u === "string" && Object.keys(value).length === 1) {
+      if (!(value.$u in objects)) dangling.push({ path, uuid: value.$u });
+      return;
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "customData" && value._ === "ExtensionEntity") continue;
+      visit(child, `${path}/${key}`);
+    }
+  };
+  for (const [uuid, value] of Object.entries(objects)) {
+    visit(value, `objects/${uuid}`);
+  }
+  return dangling;
+}

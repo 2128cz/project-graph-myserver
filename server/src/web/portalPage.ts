@@ -112,6 +112,12 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   .list-item { padding: 9px 0; border-bottom: 1px solid var(--border); }
   .list-item:last-child { border-bottom: none; }
   .dl-link { color: var(--primary); font-weight: 600; }
+  .quick-connect { background: #f8fbff; border-color: #bfdbfe; }
+  .quick-connect .quick-steps { margin: 0 0 10px; }
+  .quick-url-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .quick-url-row code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; background: #fff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 7px 10px; color: #1e3a8a; }
+  .quick-connect .quick-hint { margin: 10px 0 0; }
+  .quick-connect .quick-hint code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #334155; }
 
   .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
@@ -213,6 +219,15 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
             <span class="muted" id="mineSummary"></span>
             <div class="grow"></div>
             <button id="refreshBtn">刷新</button>
+          </div>
+          <div class="card quick-connect" id="quickConnect">
+            <h3>快速连接</h3>
+            <p class="muted quick-steps">打开客户端「设置 → 账户」，选择「自建服务器」，在「账户服务地址（API）」中填入下方地址：</p>
+            <div class="quick-url-row">
+              <code id="quickConnectUrl">加载中...</code>
+              <button id="quickConnectCopy" class="small primary" type="button">复制地址</button>
+            </div>
+            <p class="muted quick-hint" id="quickConnectCollabRow">协作服务地址（客户端可留空自动推导，自定义端口时填写）：<code id="quickConnectCollabUrl">加载中...</code></p>
           </div>
           <div id="roomList"></div>
         </div>
@@ -384,6 +399,14 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     setText("serverName", state.serverName);
     document.title = state.serverName;
     setText("serverInfo", "认证模式：" + info.authMode + " · " + (info.registrationOpen ? "开放注册" : "仅官方账号登录"));
+    var quickUrl = info.apiBaseUrl || location.origin;
+    setText("quickConnectUrl", quickUrl);
+    var quickCollabRow = document.getElementById("quickConnectCollabRow");
+    if (quickCollabRow) {
+      var collabUrl = info.collabBaseUrl || "";
+      setText("quickConnectCollabUrl", collabUrl || "自动推导");
+      quickCollabRow.classList.toggle("hidden", !collabUrl);
+    }
     var hint = document.getElementById("authHint");
     if (hint) hint.classList.toggle("hidden", info.hasUsers !== false);
     var box = document.getElementById("downloads");
@@ -1145,6 +1168,18 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     }
   });
   document.getElementById("adminRefreshBtn").addEventListener("click", function () { loadAdminAll(); });
+  document.getElementById("quickConnectCopy").addEventListener("click", function () {
+    var url = document.getElementById("quickConnectUrl").textContent || "";
+    if (!navigator.clipboard || !navigator.clipboard.writeText) {
+      flash("当前浏览器不支持自动复制，请手动选择地址复制。", true);
+      return;
+    }
+    navigator.clipboard.writeText(url).then(function () {
+      flash("已复制服务器地址：" + url);
+    }).catch(function () {
+      flash("复制失败，请手动选择地址复制。", true);
+    });
+  });
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) refreshAdminStatsSilently();
   });

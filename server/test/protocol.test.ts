@@ -59,6 +59,23 @@ describe("collaboration protocol capabilities", () => {
       (msg) => msg.type === "viewport",
     );
     expect(viewportMsg).toMatchObject({ x: 1, y: 2, scale: 1.5, width: 1280, height: 720 });
+    ws.client.send({
+      type: "preview",
+      kind: "move",
+      items: [{ uuid: NODE, x: 10, y: 20, width: 100, height: 50 }],
+    });
+    const previewMsg = await observer.client.next<Extract<ServerToClientMessage, { type: "preview" }>>(
+      (msg) => msg.type === "preview",
+    );
+    expect(previewMsg).toMatchObject({
+      kind: "move",
+      items: [{ uuid: NODE, x: 10, y: 20, width: 100, height: 50 }],
+    });
+    ws.client.send({ type: "preview", kind: "move", items: [] });
+    const previewClear = await observer.client.next<Extract<ServerToClientMessage, { type: "preview" }>>(
+      (msg) => msg.type === "preview" && msg.items.length === 0,
+    );
+    expect(previewClear.items).toEqual([]);
     ws.client.send({ type: "chat", text: "hi" });
     await observer.client.next((msg) => msg.type === "chat");
     ws.client.send({ type: "view_invite", targetSessionId: null });

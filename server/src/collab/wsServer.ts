@@ -377,6 +377,15 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
         );
         return;
       }
+      case "preview": {
+        if (!conn.roomId) return;
+        registry.broadcast(
+          conn.roomId,
+          { type: "preview", sessionId: conn.sessionId, kind: msg.kind, items: msg.items },
+          conn.sessionId,
+        );
+        return;
+      }
       case "chat": {
         if (!conn.roomId) return;
         const text = msg.text.trim().slice(0, 2000);

@@ -16,6 +16,14 @@ export interface CollabPresence {
   color: string;
 }
 
+export type MovePreviewRect = {
+  uuid: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 export type ClientToServerMessage =
   | { type: "auth"; token: string }
   | { type: "join"; roomId: string }
@@ -23,6 +31,7 @@ export type ClientToServerMessage =
   | { type: "cursor"; x: number | null; y: number | null }
   | { type: "cursor_chat"; x: number | null; y: number | null; text: string }
   | { type: "viewport"; x: number; y: number; scale: number; width?: number; height?: number }
+  | { type: "preview"; kind: "move"; items: MovePreviewRect[] }
   | { type: "chat"; text: string }
   | { type: "view_invite"; targetSessionId?: string | null }
   | { type: "lock_acquire"; objectIds: string[]; requestId: string }
@@ -67,6 +76,7 @@ export type ServerToClientMessage =
   | { type: "cursor"; sessionId: string; x: number | null; y: number | null }
   | { type: "cursor_chat"; sessionId: string; x: number | null; y: number | null; text: string }
   | { type: "viewport"; sessionId: string; x: number; y: number; scale: number; width?: number; height?: number }
+  | { type: "preview"; sessionId: string; kind: "move"; items: MovePreviewRect[] }
   | { type: "chat"; message: ChatMessage }
   | { type: "view_invite"; sessionId: string; targetSessionId?: string | null }
   | { type: "lock_result"; requestId: string; granted: string[]; denied: LockDenied[] }
@@ -94,6 +104,14 @@ export type ServerToClientMessage =
 
 const coordinateSchema = z.number().finite().nullable();
 
+const movePreviewRectSchema = z.object({
+  uuid: z.string().min(1).max(128),
+  x: z.number().finite(),
+  y: z.number().finite(),
+  width: z.number().finite().nonnegative().max(1_000_000_000),
+  height: z.number().finite().nonnegative().max(1_000_000_000),
+});
+
 export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("auth"), token: z.string().min(1).max(512) }),
   z.object({ type: z.literal("join"), roomId: z.string().min(1).max(128) }),
@@ -117,6 +135,11 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     scale: z.number().finite().positive().max(100_000),
     width: z.number().finite().positive().max(1_000_000).optional(),
     height: z.number().finite().positive().max(1_000_000).optional(),
+  }),
+  z.object({
+    type: z.literal("preview"),
+    kind: z.literal("move"),
+    items: z.array(movePreviewRectSchema).max(2000),
   }),
   z.object({ type: z.literal("chat"), text: z.string().min(1).max(4000) }),
   z.object({

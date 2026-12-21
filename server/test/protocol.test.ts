@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ServerToClientMessage } from "../src/collab/protocol";
 import type { StageMapDoc } from "../src/rooms/stageMap";
@@ -59,6 +61,9 @@ describe("collaboration protocol capabilities", () => {
       (msg) => msg.type === "viewport",
     );
     expect(viewportMsg).toMatchObject({ x: 1, y: 2, scale: 1.5, width: 1280, height: 720 });
+    const roomFile = path.join(ctx.dataDir, "rooms", `${roomId}.json`);
+    const persistedBeforePreview = fs.readFileSync(roomFile, "utf8");
+    const versionBeforePreview = ctx.server.roomManager.getRoom(roomId)?.version;
     ws.client.send({
       type: "preview",
       kind: "move",
@@ -76,6 +81,8 @@ describe("collaboration protocol capabilities", () => {
       (msg) => msg.type === "preview" && msg.items.length === 0,
     );
     expect(previewClear.items).toEqual([]);
+    expect(ctx.server.roomManager.getRoom(roomId)?.version).toBe(versionBeforePreview);
+    expect(fs.readFileSync(roomFile, "utf8")).toBe(persistedBeforePreview);
     ws.client.send({ type: "chat", text: "hi" });
     await observer.client.next((msg) => msg.type === "chat");
     ws.client.send({ type: "view_invite", targetSessionId: null });
@@ -118,6 +125,29 @@ describe("collaboration protocol capabilities", () => {
       (msg) => msg.type === "error",
     );
     expect(oversized.code).toBe("invalid_message");
+
+    ws.client.send({
+      type: "preview",
+      kind: "move",
+      items: [{ uuid: NODE, x: 0, y: 0, width: 0, height: 10 }],
+    });
+    const zeroSizePreview = await ws.client.next<Extract<ServerToClientMessage, { type: "error" }>>(
+      (msg) => msg.type === "error",
+    );
+    expect(zeroSizePreview.code).toBe("invalid_message");
+
+    const tooManyPreviewItems = Array.from({ length: 2001 }, (_, index) => ({
+      uuid: `node-${index}`,
+      x: index,
+      y: index,
+      width: 10,
+      height: 10,
+    }));
+    ws.client.send({ type: "preview", kind: "move", items: tooManyPreviewItems });
+    const oversizedPreview = await ws.client.next<Extract<ServerToClientMessage, { type: "error" }>>(
+      (msg) => msg.type === "error",
+    );
+    expect(oversizedPreview.code).toBe("invalid_message");
     ws.client.close();
     await delay(30);
   });

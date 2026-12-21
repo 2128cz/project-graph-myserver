@@ -108,8 +108,8 @@ const movePreviewRectSchema = z.object({
   uuid: z.string().min(1).max(128),
   x: z.number().finite(),
   y: z.number().finite(),
-  width: z.number().finite().nonnegative().max(1_000_000_000),
-  height: z.number().finite().nonnegative().max(1_000_000_000),
+  width: z.number().finite().positive().max(1_000_000_000),
+  height: z.number().finite().positive().max(1_000_000_000),
 });
 
 export const clientMessageSchema = z.discriminatedUnion("type", [

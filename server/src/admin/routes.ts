@@ -221,16 +221,10 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
     });
     if (oldOwnerId && oldOwnerId !== target.userId) {
       const oldOwner = room.findMember(oldOwnerId);
-      if (oldOwner) {
-        registry.updateMemberRole(room.roomId, oldOwner.userId, oldOwner.role);
-        registry.broadcast(room.roomId, { type: "member_update", member: { ...oldOwner } });
-      }
+      if (oldOwner) registry.syncMember(room.roomId, oldOwner);
     }
     const newOwner = room.findMember(target.userId);
-    if (newOwner) {
-      registry.updateMemberRole(room.roomId, newOwner.userId, newOwner.role);
-      registry.broadcast(room.roomId, { type: "member_update", member: { ...newOwner } });
-    }
+    if (newOwner) registry.syncMember(room.roomId, newOwner);
     registry.broadcast(room.roomId, { type: "room_update", room: room.toSummary() });
     return roomAdminInfo(room, deps);
   });

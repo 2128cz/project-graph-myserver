@@ -6,7 +6,7 @@ import type { AuthUser, AuthVerifier } from "../auth/session";
 import type { ServerConfig } from "../config";
 import { attachRequestLogging, logger } from "../logger";
 import type { PresenceRegistry } from "../presence/PresenceRegistry";
-import type { RoomManager } from "../rooms/RoomManager";
+import type { OrphanRoomClaim, RoomManager } from "../rooms/RoomManager";
 import { RoomError } from "../rooms/RoomManager";
 import { UploadProgressRegistry } from "../rooms/UploadProgress";
 import type { StatsCollector } from "../stats/StatsCollector";
@@ -127,6 +127,12 @@ function getProgressId(request: FastifyRequest): string | null {
 export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
   const { config, verifier, roomManager, attachmentStore, registry, userStore, stats } = deps;
   const uploadProgress = new UploadProgressRegistry();
+  const syncClaimedRooms = (claimed: OrphanRoomClaim[]): void => {
+    for (const claim of claimed) {
+      registry.syncMember(claim.room.roomId, claim.member);
+      registry.broadcast(claim.room.roomId, { type: "room_update", room: claim.room.toSummary() });
+    }
+  };
   const app = Fastify({
     logger: false,
     bodyLimit: config.maxAttachmentBytes + 1024 * 1024,
@@ -180,7 +186,10 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
     const scope = request.query.scope ?? "public";
     if (scope === "mine" || scope === "joined") {
       const claimed = roomManager.claimOrphanedRoomsForUser(user, userStore);
-      if (claimed.length > 0) logger.info("room", "已自动认领无主房间", { userId: user.id, count: claimed.length });
+      if (claimed.length > 0) {
+        syncClaimedRooms(claimed);
+        logger.info("room", "已自动认领无主房间", { userId: user.id, count: claimed.length });
+      }
     }
     const summaries =
       scope === "mine"
@@ -256,8 +265,9 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
     if (!input.roomId && !input.roomCode && !input.inviteCode) {
       throw new RoomError(400, "请提供房间号或邀请码");
     }
-    roomManager.claimOrphanedRoomsForUser(user, userStore);
-    const { room, member, created } = roomManager.joinRoom(user, input);
+    const claimed = roomManager.claimOrphanedRoomsForUser(user, userStore);
+    if (claimed.length > 0) syncClaimedRooms(claimed);
+    const { room, member, created, updated } = roomManager.joinRoom(user, input);
     logger.info("room", created ? "加入房间（新增成员）" : "加入房间", {
       roomId: room.roomId,
       roomCode: room.data.roomCode,
@@ -267,6 +277,8 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
     if (created) {
       registry.broadcast(room.roomId, { type: "member_update", member: { ...member } });
       registry.broadcast(room.roomId, { type: "room_update", room: room.toSummary() });
+    } else if (updated) {
+      registry.syncMember(room.roomId, member);
     }
     return { ...room.toHttpResponse(), you: { ...member } };
   });
@@ -307,8 +319,7 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
       });
       registry.broadcast(room.roomId, { type: "edit_request", request: { ...editRequest } });
       if (member) {
-        registry.updateMemberRole(room.roomId, member.userId, member.role);
-        registry.broadcast(room.roomId, { type: "member_update", member: { ...member } });
+        registry.syncMember(room.roomId, member);
       }
       return { request: editRequest, member };
     },
@@ -326,8 +337,7 @@ export function buildCollabApp(deps: CollabHttpDeps): FastifyInstance {
         targetUserId: member.userId,
         role: member.role,
       });
-      registry.updateMemberRole(request.params.roomId, member.userId, member.role);
-      registry.broadcast(request.params.roomId, { type: "member_update", member: { ...member } });
+      registry.syncMember(request.params.roomId, member);
       return { member };
     },
   );

@@ -115,6 +115,13 @@ export interface JoinRoomResult {
   room: Room;
   member: CollabMember;
   created: boolean;
+  updated: boolean;
+}
+
+export interface OrphanRoomClaim {
+  room: Room;
+  member: CollabMember;
+  oldOwnerId: string;
 }
 
 export type OpResult =
@@ -559,8 +566,8 @@ export class RoomManager {
   claimOrphanedRoomsForUser(
     user: AuthUser,
     userStore: { getUser(userId: string): unknown | null },
-  ): Room[] {
-    const claimed: Room[] = [];
+  ): OrphanRoomClaim[] {
+    const claimed: OrphanRoomClaim[] = [];
     const email = user.email.trim().toLowerCase();
     if (!email) return claimed;
     for (const room of this.rooms.values()) {
@@ -569,21 +576,24 @@ export class RoomManager {
         room.data.members.find((member) => member.userId === room.data.ownerId) ??
         room.data.members.find((member) => member.role === "owner");
       if (!ownerMember || ownerMember.email.trim().toLowerCase() !== email) continue;
+      const oldOwnerId = room.data.ownerId;
       const existingCurrent = room.data.members.find((member) => member.userId === user.id);
+      let member: CollabMember;
       if (existingCurrent) {
         if (existingCurrent !== ownerMember) {
-          room.data.members = room.data.members.filter((member) => member !== ownerMember);
+          room.data.members = room.data.members.filter((item) => item !== ownerMember);
         }
         existingCurrent.role = "owner";
         existingCurrent.name = user.name;
         existingCurrent.email = user.email;
+        member = existingCurrent;
       } else {
         ownerMember.userId = user.id;
         ownerMember.role = "owner";
         ownerMember.name = user.name;
         ownerMember.email = user.email;
+        member = ownerMember;
       }
-      const oldOwnerId = room.data.ownerId;
       room.data.ownerId = user.id;
       room.data.updatedAt = Date.now();
       this.persist(room);
@@ -594,7 +604,7 @@ export class RoomManager {
         newOwnerId: user.id,
         email: user.email,
       });
-      claimed.push(room);
+      claimed.push({ room, member: { ...member }, oldOwnerId });
     }
     return claimed;
   }
@@ -652,13 +662,15 @@ export class RoomManager {
     const room = this.findRoomForJoin(options);
     let member = room.findMember(user.id);
     if (member) {
+      let updated = false;
       if (member.name !== user.name || member.email !== user.email) {
         member.name = user.name;
         member.email = user.email;
         room.data.updatedAt = Date.now();
         this.persist(room);
+        updated = true;
       }
-      return { room, member, created: false };
+      return { room, member, created: false, updated };
     }
     const usedInviteCode = Boolean(options.inviteCode !== undefined && options.inviteCode.trim() !== "");
     if (room.data.inviteRequired && !usedInviteCode) {
@@ -684,7 +696,7 @@ export class RoomManager {
     room.data.members.push(member);
     room.data.updatedAt = Date.now();
     this.persist(room);
-    return { room, member, created: true };
+    return { room, member, created: true, updated: false };
   }
 
   joinByInvite(user: AuthUser, rawInviteCode: string): { room: Room; member: CollabMember } {

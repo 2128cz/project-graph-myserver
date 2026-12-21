@@ -1,4 +1,4 @@
-import type { CollabPresence, CollabRole, ServerToClientMessage } from "../collab/protocol";
+import type { CollabMember, CollabPresence, ServerToClientMessage } from "../collab/protocol";
 
 export interface PresenceConnection {
   readonly sessionId: string;
@@ -85,14 +85,17 @@ export class PresenceRegistry {
     return total;
   }
 
-  updateMemberRole(roomId: string, userId: string, role: CollabRole): void {
+  syncMember(roomId: string, member: CollabMember): void {
     const map = this.rooms.get(roomId);
-    if (!map) return;
-    for (const conn of map.values()) {
-      if (conn.presence.userId === userId) {
-        conn.presence.role = role;
+    if (map) {
+      for (const conn of map.values()) {
+        if (conn.presence.userId !== member.userId) continue;
+        conn.presence.role = member.role;
+        conn.presence.name = member.name;
+        conn.presence.email = member.email;
       }
     }
+    this.broadcast(roomId, { type: "member_update", member: { ...member } });
   }
 
   closeRoom(roomId: string): void {

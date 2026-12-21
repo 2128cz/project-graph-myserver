@@ -364,7 +364,15 @@ export function attachCollabWs(server: Server, deps: CollabWsDeps): () => void {
         if (!conn.roomId) return;
         registry.broadcast(
           conn.roomId,
-          { type: "viewport", sessionId: conn.sessionId, x: msg.x, y: msg.y, scale: msg.scale },
+          {
+            type: "viewport",
+            sessionId: conn.sessionId,
+            x: msg.x,
+            y: msg.y,
+            scale: msg.scale,
+            ...(msg.width !== undefined ? { width: msg.width } : {}),
+            ...(msg.height !== undefined ? { height: msg.height } : {}),
+          },
           conn.sessionId,
         );
         return;

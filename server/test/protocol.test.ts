@@ -54,8 +54,11 @@ describe("collaboration protocol capabilities", () => {
     await observer.client.next((msg) => msg.type === "cursor");
     ws.client.send({ type: "cursor_chat", x: 1, y: 2, text: "hello" });
     await observer.client.next((msg) => msg.type === "cursor_chat");
-    ws.client.send({ type: "viewport", x: 1, y: 2, scale: 1.5 });
-    await observer.client.next((msg) => msg.type === "viewport");
+    ws.client.send({ type: "viewport", x: 1, y: 2, scale: 1.5, width: 1280, height: 720 });
+    const viewportMsg = await observer.client.next<Extract<ServerToClientMessage, { type: "viewport" }>>(
+      (msg) => msg.type === "viewport",
+    );
+    expect(viewportMsg).toMatchObject({ x: 1, y: 2, scale: 1.5, width: 1280, height: 720 });
     ws.client.send({ type: "chat", text: "hi" });
     await observer.client.next((msg) => msg.type === "chat");
     ws.client.send({ type: "view_invite", targetSessionId: null });

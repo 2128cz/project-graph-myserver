@@ -47,6 +47,10 @@ const updateOwnRoomSchema = z.object({
 
 const transferOwnerSchema = z.object({ userId: z.string().min(1).max(128) });
 
+const releaseNotesSchema = z.object({ notes: z.string().max(4000) });
+
+const releaseUploadQuerySchema = z.object({ notes: z.string().max(4000).optional() });
+
 const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
 function generatePassword(): string {
@@ -185,7 +189,10 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
     const rooms = roomManager.listAllRooms().map((room) => roomAdminInfo(room, deps));
     const traffic = stats.snapshot();
     const totalRoomBytes = rooms.reduce((sum, room) => sum + room.totalBytes, 0);
-    const totalReleaseBytes = releaseStore.list().reduce((sum, file) => sum + file.size, 0);
+    const totalReleaseBytes = releaseStore
+      .list()
+      .filter((file) => file.available)
+      .reduce((sum, file) => sum + file.size, 0);
     return {
       server: {
         ...traffic,
@@ -422,9 +429,11 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
       else throw new RoomError(400, "请以 application/octet-stream 上传文件");
       if (data.length === 0) throw new RoomError(400, "上传内容为空");
       if (data.length > config.maxReleaseBytes) throw new RoomError(413, "文件过大");
+      const query = releaseUploadQuerySchema.safeParse(request.query);
+      if (!query.success) throw new RoomError(400, "更新说明过长或格式不正确");
       try {
-        const release = releaseStore.save(filename, data);
-        logger.info("admin", "上传客户端安装包", { filename, bytes: data.length });
+        const release = releaseStore.save(filename, data, query.data.notes);
+        logger.info("admin", "上传客户端安装包", { filename, bytes: data.length, hasNotes: Boolean(release.notes) });
         return { release };
       } catch (error) {
         throw new RoomError(400, error instanceof Error ? error.message : "文件名不合法");
@@ -432,11 +441,30 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
     },
   );
 
+  app.patch<{ Params: { filename: string } }>("/api/admin/releases/:filename", async (request) => {
+    await requireAdmin(request);
+    const filename = decodeURIComponent(request.params.filename);
+    const input = parseBody(releaseNotesSchema, parseJsonBody(request.body));
+    const release = releaseStore.updateNotes(filename, input.notes);
+    if (!release) throw new RoomError(404, "版本记录不存在");
+    logger.info("admin", "更新客户端版本说明", { filename });
+    return { release };
+  });
+
+  app.delete<{ Params: { filename: string } }>("/api/admin/releases/:filename/record", async (request) => {
+    await requireAdmin(request);
+    const filename = decodeURIComponent(request.params.filename);
+    if (!releaseStore.deleteRecord(filename)) throw new RoomError(404, "版本记录不存在");
+    logger.info("admin", "删除客户端版本记录", { filename });
+    return { ok: true };
+  });
+
   app.delete<{ Params: { filename: string } }>("/api/admin/releases/:filename", async (request) => {
     await requireAdmin(request);
     const filename = decodeURIComponent(request.params.filename);
-    if (!releaseStore.delete(filename)) throw new RoomError(404, "文件不存在");
-    logger.info("admin", "删除客户端安装包", { filename });
-    return { ok: true };
+    const release = releaseStore.deleteBinary(filename);
+    if (!release) throw new RoomError(404, "文件不存在");
+    logger.info("admin", "删除客户端安装包并保留版本记录", { filename });
+    return { ok: true, release };
   });
 }

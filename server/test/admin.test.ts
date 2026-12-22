@@ -247,29 +247,53 @@ describe("public pages, admin backend and account management", () => {
     expect(adminEntry?.rooms[0].roomCode).toBeTruthy();
   });
 
-  it("uploads, serves and deletes release downloads", async () => {
+  it("uploads, serves, keeps history and deletes release downloads", async () => {
     const normalUser = await registerAndSignIn(ctx.server.apiUrl, "normal@example.com", "Normal");
     const content = Buffer.from("fake-installer-binary");
-    const upload = await fetch(`${ctx.server.apiUrl}/api/admin/releases/ProjectGraph_1.0.0_setup.exe`, {
+    const upload = await fetch(
+      `${ctx.server.apiUrl}/api/admin/releases/ProjectGraph_1.0.0_setup.exe?notes=${encodeURIComponent("修复打开工程失败的问题\n优化协作体验")}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${admin.token}`,
+          "content-type": "application/octet-stream",
+        },
+        body: content,
+      },
+    );
+    expect(upload.status).toBe(200);
+
+    const secondUpload = await fetch(`${ctx.server.apiUrl}/api/admin/releases/ProjectGraph_1.0.1_setup.exe`, {
       method: "PUT",
       headers: {
         Authorization: `Bearer ${admin.token}`,
         "content-type": "application/octet-stream",
       },
-      body: content,
+      body: Buffer.from("fake-installer-binary-2"),
     });
-    expect(upload.status).toBe(200);
+    expect(secondUpload.status).toBe(200);
 
     const info = (await (await fetch(`${ctx.server.apiUrl}/api/public/info`)).json()) as {
-      downloads: { name: string; size: number }[];
+      downloads: { name: string; size: number; notes: string; available: boolean }[];
     };
-    expect(info.downloads.some((file) => file.name === "ProjectGraph_1.0.0_setup.exe" && file.size === content.length)).toBe(
-      true,
-    );
+    expect(info.downloads).toHaveLength(2);
+    expect(
+      info.downloads.find((file) => file.name === "ProjectGraph_1.0.0_setup.exe"),
+    ).toMatchObject({ size: content.length, notes: "修复打开工程失败的问题\n优化协作体验", available: true });
 
     const download = await fetch(`${ctx.server.apiUrl}/downloads/ProjectGraph_1.0.0_setup.exe`);
     expect(download.status).toBe(200);
     expect(Buffer.from(await download.arrayBuffer()).toString()).toBe("fake-installer-binary");
+
+    const patchNotes = await fetch(`${ctx.server.apiUrl}/api/admin/releases/ProjectGraph_1.0.0_setup.exe`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${admin.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ notes: "给普通用户看的新说明" }),
+    });
+    expect(patchNotes.status).toBe(200);
 
     const forbidden = await fetch(`${ctx.server.apiUrl}/api/admin/releases/x.exe`, {
       method: "PUT",
@@ -285,6 +309,36 @@ describe("public pages, admin backend and account management", () => {
     expect(remove.status).toBe(200);
     const gone = await fetch(`${ctx.server.apiUrl}/downloads/ProjectGraph_1.0.0_setup.exe`);
     expect(gone.status).toBe(404);
+
+    const history = (await (await fetch(`${ctx.server.apiUrl}/api/public/info`)).json()) as {
+      downloads: { name: string; notes: string; available: boolean; removedAt?: number }[];
+    };
+    expect(history.downloads.map((file) => file.name)).toEqual(
+      expect.arrayContaining(["ProjectGraph_1.0.0_setup.exe", "ProjectGraph_1.0.1_setup.exe"]),
+    );
+    const removedEntry = history.downloads.find((file) => file.name === "ProjectGraph_1.0.0_setup.exe");
+    expect(removedEntry).toMatchObject({ available: false, notes: "给普通用户看的新说明" });
+    expect(removedEntry?.removedAt).toBeTypeOf("number");
+
+    const forbiddenRecordDelete = await fetch(
+      `${ctx.server.apiUrl}/api/admin/releases/ProjectGraph_1.0.0_setup.exe/record`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${normalUser.token}` },
+      },
+    );
+    expect(forbiddenRecordDelete.status).toBe(403);
+
+    const deleteRecord = await fetch(`${ctx.server.apiUrl}/api/admin/releases/ProjectGraph_1.0.0_setup.exe/record`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${admin.token}` },
+    });
+    expect(deleteRecord.status).toBe(200);
+    const afterDeleteRecord = (await (await fetch(`${ctx.server.apiUrl}/api/public/info`)).json()) as {
+      downloads: { name: string }[];
+    };
+    expect(afterDeleteRecord.downloads.some((file) => file.name === "ProjectGraph_1.0.0_setup.exe")).toBe(false);
+    expect(afterDeleteRecord.downloads.some((file) => file.name === "ProjectGraph_1.0.1_setup.exe")).toBe(true);
   });
 
   it("lets admin delete rooms and closes their websocket connections", async () => {

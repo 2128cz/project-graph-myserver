@@ -64,8 +64,9 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   button.danger:hover { background: #fef2f2; }
   button.small { padding: 4px 9px; font-size: 12px; }
   .top-user-btn { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 4px 10px 4px 5px; }
-  input, select { padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; font-family: inherit; background: #fff; color: var(--text); }
-  input:focus, select:focus { outline: 2px solid #bfdbfe; border-color: var(--primary); }
+  input, select, textarea { padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; font-family: inherit; background: #fff; color: var(--text); }
+  input:focus, select:focus, textarea:focus { outline: 2px solid #bfdbfe; border-color: var(--primary); }
+  textarea { width: 100%; min-height: 96px; resize: vertical; }
 
   .auth-wrap { min-height: calc(100vh - 130px); display: flex; align-items: center; justify-content: center; }
   .auth-card { width: 100%; max-width: 430px; background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 26px; box-shadow: 0 18px 50px rgba(15, 23, 42, 0.08); }
@@ -112,6 +113,10 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   .list-item { padding: 9px 0; border-bottom: 1px solid var(--border); }
   .list-item:last-child { border-bottom: none; }
   .dl-link { color: var(--primary); font-weight: 600; }
+  .release-unavailable { color: var(--muted); font-weight: 600; }
+  .release-notes { margin-top: 8px; padding: 8px 10px; background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; white-space: pre-wrap; font-size: 13px; color: #334155; line-height: 1.55; word-break: break-word; }
+  .release-notes strong { display: block; margin-bottom: 4px; color: #475569; font-size: 12px; }
+  .release-notes-empty { margin-top: 6px; }
   .quick-connect { background: #f8fbff; border-color: #bfdbfe; }
   .quick-connect .quick-steps { margin: 0 0 10px; }
   .quick-url-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -414,10 +419,30 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       box.textContent = "暂无可下载文件（管理员可在管理后台上传）。";
       return;
     }
+    var latestMarked = false;
     box.innerHTML = info.downloads.map(function (file) {
-      return '<div class="list-item"><a class="dl-link" href="/downloads/' + encodeURIComponent(file.name) + '">' +
-        esc(file.name) + '</a><span class="muted" style="margin-left:8px">' + formatSize(file.size) + " · " +
-        formatTime(file.updatedAt) + "</span></div>";
+      var available = file.available !== false;
+      var notes = typeof file.notes === "string" ? file.notes.trim() : "";
+      var badge = "";
+      var title;
+      var meta;
+      if (available) {
+        if (!latestMarked) {
+          latestMarked = true;
+          badge = '<span class="pill ok">最新版本</span>';
+        }
+        title = '<a class="dl-link" href="/downloads/' + encodeURIComponent(file.name) + '">' + esc(file.name) + "</a>";
+        meta = formatSize(file.size) + " · " + formatTime(file.updatedAt);
+      } else {
+        badge = '<span class="pill warn">安装包已删除</span>';
+        title = '<span class="release-unavailable">' + esc(file.name) + "</span>";
+        meta = "仅保留版本记录 · " + formatTime(file.removedAt || file.updatedAt);
+      }
+      var notesHtml = notes
+        ? '<div class="release-notes"><strong>更新内容</strong>' + esc(notes) + "</div>"
+        : '<div class="muted release-notes-empty">暂无更新说明</div>';
+      return '<div class="list-item"><div>' + badge + title +
+        '<span class="muted" style="margin-left:8px">' + meta + "</span></div>" + notesHtml + "</div>";
     }).join("");
   }
   function renderPublicRooms(list) {
@@ -936,15 +961,32 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   }
   function renderAdminReleases() {
     var html = '<div class="card" style="margin-bottom:12px"><strong>上传安装包</strong><br /><br />' +
-      '<input id="releaseFile" type="file" /> <button id="uploadReleaseBtn" class="primary" type="button">上传</button>' +
-      '<div class="muted" style="margin-top:6px">上传后首页与 /api/public/info 会展示下载链接；建议文件名包含版本号，如 ProjectGraph_1.2.3_x64-setup.exe</div></div>';
-    html += '<div class="card"><div class="table-wrap"><table><thead><tr><th>文件名</th><th>大小</th><th>更新时间</th><th>操作</th></tr></thead><tbody>';
-    if (state.admin.releases.length === 0) html += '<tr><td colspan="4" class="muted">暂无安装包</td></tr>';
+      '<div><input id="releaseFile" type="file" /></div>' +
+      '<div class="field" style="margin-top:10px"><label>更新说明（给普通用户阅读）</label>' +
+      '<textarea id="releaseNotes" maxlength="4000" placeholder="用通俗的话说明这次更新带来了什么，例如：新增桌面端 MCP 工具支持；修复打开失效最近文件时提示异常的问题。"></textarea></div>' +
+      '<button id="uploadReleaseBtn" class="primary" type="button">上传</button>' +
+      '<div class="muted" style="margin-top:6px">上传新版本不会清除旧版本记录；旧安装包可点击「删除安装包」释放空间，版本记录和更新说明会继续保留在下载页面。建议文件名包含版本号，如 ProjectGraph_1.2.3_x64-setup.exe</div></div>';
+    html += '<div class="card"><div class="table-wrap"><table><thead><tr><th>版本文件</th><th>状态</th><th>更新说明</th><th>时间</th><th>操作</th></tr></thead><tbody>';
+    if (state.admin.releases.length === 0) html += '<tr><td colspan="5" class="muted">暂无安装包</td></tr>';
     state.admin.releases.forEach(function (release) {
-      html += "<tr><td>" + esc(release.name) + "</td><td>" + formatSize(release.size) + "</td><td>" + formatTime(release.updatedAt) +
-        '</td><td><a href="/downloads/' + encodeURIComponent(release.name) + '" target="_blank" rel="noopener"><button class="small" type="button">下载</button></a>' +
-        '<button class="small" data-action="copy-link" data-name="' + esc(release.name) + '">复制链接</button>' +
-        '<button class="small danger" data-action="delete-release" data-name="' + esc(release.name) + '">删除</button></td></tr>';
+      var available = release.available !== false;
+      var notes = typeof release.notes === "string" ? release.notes.trim() : "";
+      var notesHtml = notes ? '<div class="release-notes">' + esc(notes) + "</div>" : '<span class="muted">暂无说明</span>';
+      var statusHtml = available ? '<span class="pill ok">可下载</span>' : '<span class="pill warn">安装包已删除</span>';
+      var timeHtml = formatTime(release.updatedAt);
+      if (!available && release.removedAt) timeHtml += '<br /><span class="muted">移除于 ' + formatTime(release.removedAt) + "</span>";
+      var actions = "";
+      if (available) {
+        actions += '<a href="/downloads/' + encodeURIComponent(release.name) + '" target="_blank" rel="noopener"><button class="small" type="button">下载</button></a>' +
+          '<button class="small" data-action="copy-link" data-name="' + esc(release.name) + '">复制链接</button>';
+      }
+      actions += '<button class="small" data-action="edit-release-notes" data-name="' + esc(release.name) + '">编辑说明</button>';
+      if (available) {
+        actions += '<button class="small danger" data-action="delete-release" data-name="' + esc(release.name) + '">删除安装包</button>';
+      }
+      actions += '<button class="small danger" data-action="delete-release-record" data-name="' + esc(release.name) + '">删除记录</button>';
+      html += "<tr><td><strong>" + esc(release.name) + "</strong><br /><span class=\"muted\">" + formatSize(release.size) + "</span></td>" +
+        "<td>" + statusHtml + "</td><td>" + notesHtml + "</td><td>" + timeHtml + '</td><td><div class="actions" style="margin-top:0">' + actions + "</div></td></tr>";
     });
     html += "</tbody></table></div></div>";
     document.getElementById("adminContent").innerHTML = html;
@@ -953,12 +995,16 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       uploadBtn.addEventListener("click", async function () {
         var input = document.getElementById("releaseFile");
         if (!input.files || input.files.length === 0) { alert("请选择文件"); return; }
+        var notesInput = document.getElementById("releaseNotes");
+        var notes = notesInput ? notesInput.value.trim() : "";
         var file = input.files[0];
         uploadBtn.disabled = true;
         uploadBtn.textContent = "上传中...";
         showAdminError("");
         try {
-          await api("/api/admin/releases/" + encodeURIComponent(file.name), {
+          var url = "/api/admin/releases/" + encodeURIComponent(file.name);
+          if (notes) url += "?notes=" + encodeURIComponent(notes);
+          await api(url, {
             method: "PUT",
             headers: { "Content-Type": "application/octet-stream" },
             body: file
@@ -1064,10 +1110,23 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         var link = location.origin + "/downloads/" + encodeURIComponent(name);
         if (navigator.clipboard) await navigator.clipboard.writeText(link);
         alert("已复制下载链接：\\n" + link);
+      } else if (action === "edit-release-notes") {
+        var releaseName = target.getAttribute("data-name");
+        var existingRelease = state.admin.releases.find(function (item) { return item.name === releaseName; });
+        var currentNotes = existingRelease && existingRelease.notes ? existingRelease.notes : "";
+        var nextNotes = prompt("更新说明（给普通用户阅读，可填写新增与修复内容）：", currentNotes);
+        if (nextNotes === null) return;
+        await api("/api/admin/releases/" + encodeURIComponent(releaseName), { method: "PATCH", body: { notes: nextNotes } });
+        await loadAdminAll();
       } else if (action === "delete-release") {
         var releaseName = target.getAttribute("data-name");
-        if (!confirm("确定删除安装包「" + releaseName + "」吗？")) return;
+        if (!confirm("确定删除安装包「" + releaseName + "」吗？版本记录和更新说明会继续保留在页面中。")) return;
         await api("/api/admin/releases/" + encodeURIComponent(releaseName), { method: "DELETE" });
+        await loadAdminAll();
+      } else if (action === "delete-release-record") {
+        var recordName = target.getAttribute("data-name");
+        if (!confirm("确定永久删除版本记录「" + recordName + "」吗？对应的安装包文件（如有）也会一起删除。")) return;
+        await api("/api/admin/releases/" + encodeURIComponent(recordName) + "/record", { method: "DELETE" });
         await loadAdminAll();
       }
     } catch (error) {

@@ -88,13 +88,14 @@ docker run -d --name pg-server -p 3000:3000 -p 3100:3100 \
 
 ```bash
 TOKEN="<管理员登录返回的 bearer token>"
-curl -X PUT "http://192.168.0.36:3000/api/admin/releases/ProjectGraph_1.0.0_x64-setup.exe" \
+curl -X PUT "http://192.168.0.36:3000/api/admin/releases/ProjectGraph_1.0.0_x64-setup.exe?notes=修复了若干问题" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/octet-stream" \
   --data-binary @ProjectGraph_1.0.0_x64-setup.exe
 ```
 
-上传后首页与 `GET /api/public/info` 会列出下载链接 `GET /downloads/<filename>`。
+上传后首页与 `GET /api/public/info` 会列出下载链接 `GET /downloads/<filename>`，并展示版本记录与更新说明。
+上传新版本不会删除旧版本记录；在后台「删除安装包」只会移除安装包文件并保留版本记录和更新说明，方便普通用户查看历史更新内容。
 
 ## 安全说明
 

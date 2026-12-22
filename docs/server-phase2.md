@@ -63,9 +63,9 @@
 
 - `GET /` 首页（服务器信息、公开画布、下载列表）
 - `GET /register` 注册页
-- `GET /api/public/info` → `{ name, authMode, localAuthEnabled, registrationOpen, downloads: [{ name, size, updatedAt }] }`
+- `GET /api/public/info` → `{ name, authMode, localAuthEnabled, registrationOpen, downloads: [{ name, size, updatedAt, notes, available, removedAt? }] }`
 - `GET /api/public/rooms` → `{ rooms: RoomSummary[] + ownerName + onlineCount }`（仅 `listed=true`）
-- `GET /downloads/:filename` 下载 `data/releases/` 中的文件
+- `GET /downloads/:filename` 下载 `data/releases/` 中仍保留的安装包文件
 
 管理（需管理员 Bearer token）：
 
@@ -76,7 +76,7 @@
 - `GET /api/admin/users`：用户列表 + 名下画布与体积
 - `PATCH /api/admin/users/:userId`：`{ name?, role?, disabled? }`；禁止停用/降级唯一管理员
 - `POST /api/admin/users/:userId/reset-password`：`{ newPassword? }`，留空自动生成并仅在响应中返回一次 `temporaryPassword`；仅本地账号可用
-- `GET /api/admin/releases`、`PUT /api/admin/releases/:filename`（`Content-Type: application/octet-stream`，上限 `MAX_RELEASE_BYTES`）、`DELETE /api/admin/releases/:filename`
+- `GET /api/admin/releases`、`PUT /api/admin/releases/:filename?notes=...`（`Content-Type: application/octet-stream`，上限 `MAX_RELEASE_BYTES`）、`PATCH /api/admin/releases/:filename`（`{ notes }` 更新说明）、`DELETE /api/admin/releases/:filename`（删除安装包但保留版本记录）、`DELETE /api/admin/releases/:filename/record`（彻底删除版本记录）
 
 流量统计包含 WebSocket 消息字节与协作 HTTP 请求/响应字节（附件上传/下载）。
 

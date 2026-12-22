@@ -47,6 +47,9 @@ describe("user portal, canvas management and server backups", () => {
     expect(html).toContain("download-history");
     expect(html).toContain("版本介绍");
     expect(html).toContain("历史版本");
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] || "";
+    expect(script).not.toBe("");
+    expect(() => new Function(script)).not.toThrow();
     expect(html).toContain("/admin");
     expect(html).toContain("/register");
   });

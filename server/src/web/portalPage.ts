@@ -1022,7 +1022,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         actions += '<button class="small danger" data-action="delete-release" data-name="' + esc(release.name) + '">删除安装包</button>';
       }
       actions += '<button class="small danger" data-action="delete-release-record" data-name="' + esc(release.name) + '">删除记录</button>';
-      html += "<tr><td><strong>" + esc(release.name) + "</strong><br /><span class=\"muted\">" + formatSize(release.size) + "</span></td>" +
+      html += "<tr><td><strong>" + esc(release.name) + '</strong><br /><span class="muted">' + formatSize(release.size) + "</span></td>" +
         "<td>" + statusHtml + "</td><td>" + notesHtml + "</td><td>" + timeHtml + '</td><td><div class="actions" style="margin-top:0">' + actions + "</div></td></tr>";
     });
     html += "</tbody></table></div></div>";

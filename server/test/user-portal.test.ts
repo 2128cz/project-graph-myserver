@@ -43,6 +43,10 @@ describe("user portal, canvas management and server backups", () => {
     expect(html).toContain("/api/user/rooms");
     expect(html).toContain("立即备份");
     expect(html).toContain("/downloads/");
+    expect(html).toContain("download-latest");
+    expect(html).toContain("download-history");
+    expect(html).toContain("版本介绍");
+    expect(html).toContain("历史版本");
     expect(html).toContain("/admin");
     expect(html).toContain("/register");
   });

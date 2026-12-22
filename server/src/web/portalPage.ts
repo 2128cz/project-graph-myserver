@@ -117,6 +117,20 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   .release-notes { margin-top: 8px; padding: 8px 10px; background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; white-space: pre-wrap; font-size: 13px; color: #334155; line-height: 1.55; word-break: break-word; }
   .release-notes strong { display: block; margin-bottom: 4px; color: #475569; font-size: 12px; }
   .release-notes-empty { margin-top: 6px; }
+  .download-latest { padding: 4px 2px 2px; }
+  .download-latest-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .download-latest-title { font-size: 22px; font-weight: 700; line-height: 1.3; word-break: break-word; }
+  .download-latest-meta { color: var(--muted); font-size: 13px; margin: 6px 0 14px; }
+  .download-latest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .download-latest-actions .btn.primary { padding: 10px 18px; font-size: 14px; font-weight: 600; }
+  .download-latest .release-notes { margin-top: 0; padding: 13px 15px; border-radius: 10px; font-size: 14px; line-height: 1.65; }
+  .download-latest .release-notes strong { margin-bottom: 6px; font-size: 13px; color: #334155; }
+  .download-history { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+  .download-history summary { cursor: pointer; color: #475569; font-size: 13px; font-weight: 600; user-select: none; }
+  .download-history summary:hover { color: var(--primary-dark); }
+  .download-history-list { margin-top: 8px; }
+  .download-history .list-item { padding: 10px 0; }
+  .download-history .release-notes { margin-top: 6px; padding: 7px 9px; font-size: 12px; }
   .quick-connect { background: #f8fbff; border-color: #bfdbfe; }
   .quick-connect .quick-steps { margin: 0 0 10px; }
   .quick-url-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -238,7 +252,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         </div>
         <div id="portalDownloads" class="hidden">
           <div class="page-head"><h2>客户端下载</h2></div>
-          <div class="card"><div id="downloads" class="muted">加载中...</div></div>
+          <div class="card"><div id="downloads">加载中...</div></div>
         </div>
         <div id="portalPublic" class="hidden">
           <div class="page-head"><h2>公开画布</h2></div>
@@ -415,35 +429,58 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     var hint = document.getElementById("authHint");
     if (hint) hint.classList.toggle("hidden", info.hasUsers !== false);
     var box = document.getElementById("downloads");
-    if (!info.downloads || info.downloads.length === 0) {
+    var downloads = info.downloads || [];
+    if (downloads.length === 0) {
       box.textContent = "暂无可下载文件（管理员可在管理后台上传）。";
       return;
     }
-    var latestMarked = false;
-    box.innerHTML = info.downloads.map(function (file) {
-      var available = file.available !== false;
-      var notes = typeof file.notes === "string" ? file.notes.trim() : "";
-      var badge = "";
-      var title;
-      var meta;
-      if (available) {
-        if (!latestMarked) {
-          latestMarked = true;
-          badge = '<span class="pill ok">最新版本</span>';
-        }
-        title = '<a class="dl-link" href="/downloads/' + encodeURIComponent(file.name) + '">' + esc(file.name) + "</a>";
-        meta = formatSize(file.size) + " · " + formatTime(file.updatedAt);
-      } else {
-        badge = '<span class="pill warn">安装包已删除</span>';
-        title = '<span class="release-unavailable">' + esc(file.name) + "</span>";
-        meta = "仅保留版本记录 · " + formatTime(file.removedAt || file.updatedAt);
-      }
-      var notesHtml = notes
-        ? '<div class="release-notes"><strong>更新内容</strong>' + esc(notes) + "</div>"
-        : '<div class="muted release-notes-empty">暂无更新说明</div>';
-      return '<div class="list-item"><div>' + badge + title +
-        '<span class="muted" style="margin-left:8px">' + meta + "</span></div>" + notesHtml + "</div>";
-    }).join("");
+    var latest = null;
+    var history = [];
+    for (var i = 0; i < downloads.length; i++) {
+      if (!latest && downloads[i].available !== false) latest = downloads[i];
+      else history.push(downloads[i]);
+    }
+    var latestHtml = "";
+    if (latest) {
+      var latestNotes = typeof latest.notes === "string" ? latest.notes.trim() : "";
+      var latestUrl = "/downloads/" + encodeURIComponent(latest.name);
+      latestHtml =
+        '<div class="download-latest">' +
+          '<div class="download-latest-head"><span class="pill ok">最新版本</span></div>' +
+          '<div class="download-latest-title"><a class="dl-link" href="' + latestUrl + '">' + esc(latest.name) + "</a></div>" +
+          '<div class="download-latest-meta">' + formatSize(latest.size) + " · " + formatTime(latest.updatedAt) + "</div>" +
+          '<div class="download-latest-actions"><a class="btn primary" href="' + latestUrl + '">下载最新版本</a></div>' +
+          (latestNotes
+            ? '<div class="release-notes"><strong>版本介绍</strong>' + esc(latestNotes) + "</div>"
+            : '<div class="muted release-notes-empty">暂无版本介绍</div>') +
+        "</div>";
+    } else {
+      latestHtml = '<div class="muted">暂无可用安装包。</div>';
+    }
+    var historyHtml = "";
+    if (history.length > 0) {
+      historyHtml =
+        '<details class="download-history"><summary>历史版本（' + history.length + '）</summary>' +
+        '<div class="download-history-list">' +
+        history.map(function (file) {
+          var available = file.available !== false;
+          var notes = typeof file.notes === "string" ? file.notes.trim() : "";
+          var badge = available ? "" : '<span class="pill warn">安装包已删除</span>';
+          var title = available
+            ? '<a class="dl-link" href="/downloads/' + encodeURIComponent(file.name) + '">' + esc(file.name) + "</a>"
+            : '<span class="release-unavailable">' + esc(file.name) + "</span>";
+          var meta = available
+            ? formatSize(file.size) + " · " + formatTime(file.updatedAt)
+            : "仅保留版本记录 · " + formatTime(file.removedAt || file.updatedAt);
+          var notesHtml = notes
+            ? '<div class="release-notes"><strong>版本介绍</strong>' + esc(notes) + "</div>"
+            : "";
+          return '<div class="list-item"><div>' + badge + title +
+            '<div class="muted">' + meta + "</div></div>" + notesHtml + "</div>";
+        }).join("") +
+        "</div></details>";
+    }
+    box.innerHTML = latestHtml + historyHtml;
   }
   function renderPublicRooms(list) {
     state.publicRooms = list || [];

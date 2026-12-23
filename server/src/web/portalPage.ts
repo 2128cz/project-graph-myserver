@@ -351,7 +351,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(options.body);
     }
-    var response = await fetch(path, Object.assign({}, options, { headers: headers }));
+    var response = await fetch(path, Object.assign({ cache: "no-store" }, options, { headers: headers }));
     var text = await response.text();
     var body = null;
     try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
@@ -501,18 +501,42 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         " · 更新于 " + formatTime(room.updatedAt) + "</div></div>";
     }).join("");
   }
-  async function loadPublic() {
+  async function loadPublicInfo() {
     try {
-      var info = await fetch("/api/public/info").then(function (r) { return r.json(); });
+      var info = await fetch("/api/public/info", { cache: "no-store" }).then(function (r) { return r.json(); });
       renderPublicInfo(info);
     } catch (error) {
       document.getElementById("downloads").textContent = "加载失败：" + String(error);
     }
+  }
+  async function loadPublicRooms() {
     try {
-      var data = await fetch("/api/public/rooms").then(function (r) { return r.json(); });
+      var data = await fetch("/api/public/rooms", { cache: "no-store" }).then(function (r) { return r.json(); });
       renderPublicRooms(data.rooms || []);
     } catch (error) {
       document.getElementById("rooms").textContent = "加载失败：" + String(error);
+    }
+  }
+  async function loadPublic() {
+    await Promise.all([loadPublicInfo(), loadPublicRooms()]);
+  }
+  async function refreshPortalTab(tab) {
+    if (tab === "downloads") {
+      await loadPublicInfo();
+      return;
+    }
+    if (tab === "public") {
+      await loadPublicRooms();
+      return;
+    }
+    if (tab === "mine" && state.me) {
+      showError("");
+      try {
+        await refreshUser();
+      } catch (error) {
+        if (error.status === 401) { handleAuthExpired(); return; }
+        showError(error.message || String(error));
+      }
     }
   }
   function renderRooms() {
@@ -881,6 +905,41 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         state.isAdmin = false;
         state.isSuperAdmin = false;
         showAuth("login");
+        flash("登录已过期，请重新登录。", true);
+        return;
+      }
+      if (error.status === 403) {
+        state.isAdmin = false;
+        state.isSuperAdmin = false;
+        if (location.pathname === "/admin") history.replaceState(null, "", "/");
+        showPortal();
+        flash("当前账号没有管理员权限，已进入我的画布。", true);
+        return;
+      }
+      showAdminError(error.message || String(error));
+    }
+  }
+  async function loadAdminTab(tab) {
+    if (!state.isAdmin) return;
+    showAdminError("");
+    try {
+      if (tab === "rooms") {
+        var roomsData = await api("/api/admin/rooms");
+        state.admin.rooms = roomsData.rooms || [];
+      } else if (tab === "users") {
+        var usersData = await api("/api/admin/users");
+        state.admin.users = usersData.users || [];
+      } else if (tab === "releases") {
+        var releasesData = await api("/api/admin/releases");
+        state.admin.releases = releasesData.releases || [];
+      } else {
+        state.admin.stats = await api("/api/admin/stats");
+      }
+      state.admin.loaded = true;
+      if (state.view === "admin" && state.admin.tab === tab) renderAdmin();
+    } catch (error) {
+      if (error.status === 401) {
+        handleAuthExpired();
         flash("登录已过期，请重新登录。", true);
         return;
       }
@@ -1277,17 +1336,18 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   });
   document.querySelectorAll("[data-portal-tab]").forEach(function (button) {
     button.addEventListener("click", function () {
-      switchPortalTab(button.getAttribute("data-portal-tab"));
+      var tab = button.getAttribute("data-portal-tab");
+      switchPortalTab(tab);
+      void refreshPortalTab(tab);
     });
   });
   document.querySelectorAll("[data-admin-tab]").forEach(function (button) {
     button.addEventListener("click", function () {
-      state.admin.tab = button.getAttribute("data-admin-tab");
-      if (!state.admin.loaded) loadAdminAll();
-      else {
-        renderAdmin();
-        if (state.admin.tab === "overview") refreshAdminStatsSilently();
-      }
+      var tab = button.getAttribute("data-admin-tab");
+      state.admin.tab = tab;
+      updateSidebar();
+      document.getElementById("adminContent").innerHTML = '<div class="card muted">加载中...</div>';
+      void loadAdminTab(tab);
     });
   });
   document.getElementById("refreshBtn").addEventListener("click", async function () {

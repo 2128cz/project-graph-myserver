@@ -50,6 +50,9 @@ describe("user portal, canvas management and server backups", () => {
     const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] || "";
     expect(script).not.toBe("");
     expect(() => new Function(script)).not.toThrow();
+    expect(script).toContain("refreshPortalTab");
+    expect(script).toContain("loadAdminTab");
+    expect(script).toContain('cache: "no-store"');
     expect(html).toContain("/admin");
     expect(html).toContain("/register");
   });

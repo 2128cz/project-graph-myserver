@@ -7,11 +7,24 @@ export interface ReleaseMeta {
   size: number;
   updatedAt: number;
   notes: string;
+  version?: string;
   available: boolean;
   removedAt?: number;
 }
 
+export interface ReleaseSaveOptions {
+  notes?: string;
+  version?: string;
+}
+
+export interface ReleaseMetaPatch {
+  notes?: string;
+  version?: string | null;
+}
+
 const SAFE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,159}$/;
+const RELEASE_VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
+const FILENAME_VERSION_RE = /(?:^|[_\-\s])v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)(?=[_\-\s.]|$)/i;
 
 function validateName(name: string): void {
   if (!SAFE_NAME_RE.test(name) || name.includes("..")) {
@@ -21,6 +34,35 @@ function validateName(name: string): void {
 
 function normalizeNotes(notes: string): string {
   return notes.replace(/\r\n?/g, "\n").trim();
+}
+
+export function normalizeReleaseVersion(value: string): string | null {
+  const normalized = value.trim().replace(/^[vV]/, "");
+  if (!normalized || !RELEASE_VERSION_RE.test(normalized)) return null;
+  return normalized;
+}
+
+export function parseVersionFromFilename(name: string): string | null {
+  const match = FILENAME_VERSION_RE.exec(name);
+  if (!match) return null;
+  return normalizeReleaseVersion(match[1]);
+}
+
+export function resolveReleaseVersion(release: Pick<ReleaseMeta, "name" | "version">): string | null {
+  if (typeof release.version === "string") {
+    const normalized = normalizeReleaseVersion(release.version);
+    if (normalized) return normalized;
+  }
+  return parseVersionFromFilename(release.name);
+}
+
+function withResolvedVersion(release: ReleaseMeta): ReleaseMeta {
+  const version = resolveReleaseVersion(release);
+  if (version) return { ...release, version };
+  if (!("version" in release)) return release;
+  const copy = { ...release };
+  delete copy.version;
+  return copy;
 }
 
 export class ReleaseStore {
@@ -58,11 +100,13 @@ export class ReleaseStore {
       if (!item || typeof item !== "object") continue;
       const record = item as Partial<ReleaseMeta>;
       if (typeof record.name !== "string" || !SAFE_NAME_RE.test(record.name) || record.name.includes("..")) continue;
+      const version = typeof record.version === "string" ? normalizeReleaseVersion(record.version) : null;
       result.set(record.name, {
         name: record.name,
         size: typeof record.size === "number" ? record.size : 0,
         updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : 0,
         notes: typeof record.notes === "string" ? record.notes : "",
+        ...(version ? { version } : {}),
         available: record.available !== false,
         ...(typeof record.removedAt === "number" ? { removedAt: record.removedAt } : {}),
       });
@@ -105,6 +149,7 @@ export class ReleaseStore {
           size: current.size,
           updatedAt: record?.updatedAt ?? current.mtimeMs,
           notes: record?.notes ?? "",
+          ...(record?.version ? { version: record.version } : {}),
           available: true,
         });
       } else if (record) {
@@ -113,6 +158,7 @@ export class ReleaseStore {
           size: record.size || archived?.size || 0,
           updatedAt: record.updatedAt || archived?.mtimeMs || 0,
           notes: record.notes,
+          ...(record.version ? { version: record.version } : {}),
           available: false,
           removedAt: record.removedAt ?? archived?.mtimeMs,
         });
@@ -127,34 +173,72 @@ export class ReleaseStore {
         });
       }
     }
-    return result.sort((a, b) => b.updatedAt - a.updatedAt);
+    return result.map(withResolvedVersion).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  save(name: string, data: Buffer, notes?: string): ReleaseMeta {
+  save(name: string, data: Buffer, options?: string | ReleaseSaveOptions): ReleaseMeta {
+    const opts: ReleaseSaveOptions = typeof options === "string" ? { notes: options } : options ?? {};
     const file = this.filePath(name);
     fs.writeFileSync(file, data);
     const meta = this.readMeta();
     const existing = meta.get(name);
+    let version = existing?.version;
+    if (opts.version !== undefined) {
+      const trimmed = opts.version.trim();
+      if (trimmed) {
+        const normalized = normalizeReleaseVersion(trimmed);
+        if (!normalized) throw new Error("版本号格式不正确");
+        version = normalized;
+      }
+    }
     const release: ReleaseMeta = {
       name,
       size: data.length,
       updatedAt: Date.now(),
-      notes: notes === undefined ? existing?.notes ?? "" : normalizeNotes(notes),
+      notes: opts.notes === undefined ? existing?.notes ?? "" : normalizeNotes(opts.notes),
+      ...(version ? { version } : {}),
       available: true,
     };
     meta.set(name, release);
     this.writeMeta(meta);
-    return release;
+    return withResolvedVersion(release);
   }
 
   updateNotes(name: string, notes: string): ReleaseMeta | null {
+    return this.updateMeta(name, { notes });
+  }
+
+  updateMeta(name: string, patch: ReleaseMetaPatch): ReleaseMeta | null {
     const record = this.list().find((item) => item.name === name);
     if (!record) return null;
     const meta = this.readMeta();
-    const updated: ReleaseMeta = { ...record, notes: normalizeNotes(notes) };
+    const existing = meta.get(name);
+    const updated: ReleaseMeta = existing
+      ? { ...existing }
+      : {
+          name: record.name,
+          size: record.size,
+          updatedAt: record.updatedAt,
+          notes: record.notes,
+          available: record.available,
+          ...(record.removedAt !== undefined ? { removedAt: record.removedAt } : {}),
+        };
+    if (patch.notes !== undefined) updated.notes = normalizeNotes(patch.notes);
+    if (patch.version !== undefined) {
+      if (patch.version === null || patch.version.trim() === "") {
+        delete updated.version;
+      } else {
+        const normalized = normalizeReleaseVersion(patch.version);
+        if (!normalized) throw new Error("版本号格式不正确");
+        updated.version = normalized;
+      }
+    }
+    updated.available = record.available;
+    if (record.removedAt !== undefined) updated.removedAt = record.removedAt;
+    else delete updated.removedAt;
     meta.set(name, updated);
     this.writeMeta(meta);
-    return updated;
+    return withResolvedVersion(updated);
   }
 
   read(name: string): { data: Buffer; size: number } | null {
@@ -186,12 +270,13 @@ export class ReleaseStore {
       size: existing?.size || stat.size,
       updatedAt: existing?.updatedAt ?? stat.mtimeMs,
       notes: existing?.notes ?? "",
+      ...(existing?.version ? { version: existing.version } : {}),
       available: false,
       removedAt: Date.now(),
     };
     meta.set(name, release);
     this.writeMeta(meta);
-    return release;
+    return withResolvedVersion(release);
   }
 
   deleteRecord(name: string): boolean {

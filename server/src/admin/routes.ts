@@ -47,9 +47,26 @@ const updateOwnRoomSchema = z.object({
 
 const transferOwnerSchema = z.object({ userId: z.string().min(1).max(128) });
 
-const releaseNotesSchema = z.object({ notes: z.string().max(4000) });
+const releaseVersionSchema = z
+  .string()
+  .trim()
+  .max(65)
+  .regex(/^v?[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/, "版本号格式不正确");
 
-const releaseUploadQuerySchema = z.object({ notes: z.string().max(4000).optional() });
+const releaseUploadQuerySchema = z.object({
+  notes: z.string().max(4000).optional(),
+  version: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    releaseVersionSchema.optional(),
+  ),
+});
+
+const releaseUpdateSchema = z
+  .object({
+    notes: z.string().max(4000).optional(),
+    version: z.union([releaseVersionSchema, z.literal(""), z.null()]).optional(),
+  })
+  .refine((value) => value.notes !== undefined || value.version !== undefined, { message: "没有可更新的字段" });
 
 const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
@@ -142,6 +159,11 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
   });
 
   app.get("/register", async (_request, reply) => {
+    reply.type("text/html; charset=utf-8");
+    return PORTAL_PAGE_HTML;
+  });
+
+  app.get("/downloads", async (_request, reply) => {
     reply.type("text/html; charset=utf-8");
     return PORTAL_PAGE_HTML;
   });
@@ -430,10 +452,18 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
       if (data.length === 0) throw new RoomError(400, "上传内容为空");
       if (data.length > config.maxReleaseBytes) throw new RoomError(413, "文件过大");
       const query = releaseUploadQuerySchema.safeParse(request.query);
-      if (!query.success) throw new RoomError(400, "更新说明过长或格式不正确");
+      if (!query.success) throw new RoomError(400, "更新说明或版本号格式不正确");
       try {
-        const release = releaseStore.save(filename, data, query.data.notes);
-        logger.info("admin", "上传客户端安装包", { filename, bytes: data.length, hasNotes: Boolean(release.notes) });
+        const release = releaseStore.save(filename, data, {
+          notes: query.data.notes,
+          version: query.data.version,
+        });
+        logger.info("admin", "上传客户端安装包", {
+          filename,
+          bytes: data.length,
+          hasNotes: Boolean(release.notes),
+          hasVersion: Boolean(release.version),
+        });
         return { release };
       } catch (error) {
         throw new RoomError(400, error instanceof Error ? error.message : "文件名不合法");
@@ -444,10 +474,18 @@ export function registerAdminAndPublicRoutes(app: FastifyInstance, deps: AdminRo
   app.patch<{ Params: { filename: string } }>("/api/admin/releases/:filename", async (request) => {
     await requireAdmin(request);
     const filename = decodeURIComponent(request.params.filename);
-    const input = parseBody(releaseNotesSchema, parseJsonBody(request.body));
-    const release = releaseStore.updateNotes(filename, input.notes);
+    const input = parseBody(releaseUpdateSchema, parseJsonBody(request.body));
+    let release;
+    try {
+      release = releaseStore.updateMeta(filename, input);
+    } catch (error) {
+      throw new RoomError(400, error instanceof Error ? error.message : "版本号格式不正确");
+    }
     if (!release) throw new RoomError(404, "版本记录不存在");
-    logger.info("admin", "更新客户端版本说明", { filename });
+    logger.info("admin", "更新客户端版本信息", {
+      filename,
+      fields: Object.keys(input).join(","),
+    });
     return { release };
   });
 

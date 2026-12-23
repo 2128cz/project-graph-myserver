@@ -54,6 +54,18 @@ describe("user portal, canvas management and server backups", () => {
     expect(html).toContain("/register");
   });
 
+  it("serves a public downloads page without requiring login", async () => {
+    const page = await fetch(`${ctx.server.apiUrl}/downloads`);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("publicDownloadsOnly");
+    expect(html).toContain("showPublicDownloads");
+    expect(html).toContain("客户端下载");
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] || "";
+    expect(script).not.toBe("");
+    expect(() => new Function(script)).not.toThrow();
+  });
+
   it("serves the same unified auth shell for admin and register routes", async () => {
     for (const pathname of ["/admin", "/register"]) {
       const response = await fetch(`${ctx.server.apiUrl}${pathname}`);

@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import {
   collabFetch,
   createRoom,
@@ -339,6 +341,128 @@ describe("public pages, admin backend and account management", () => {
     };
     expect(afterDeleteRecord.downloads.some((file) => file.name === "ProjectGraph_1.0.0_setup.exe")).toBe(false);
     expect(afterDeleteRecord.downloads.some((file) => file.name === "ProjectGraph_1.0.1_setup.exe")).toBe(true);
+  });
+
+  it("stores, updates and clears release version metadata", async () => {
+    const upload = await fetch(
+      `${ctx.server.apiUrl}/api/admin/releases/ProjectGraph_4.3.9-rem9_x64-setup.exe?notes=${encodeURIComponent("版本说明")}&version=${encodeURIComponent("v4.3.9-rem9")}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${admin.token}`,
+          "content-type": "application/octet-stream",
+        },
+        body: Buffer.from("versioned-installer"),
+      },
+    );
+    expect(upload.status).toBe(200);
+    const uploaded = (await upload.json()) as { release: { version?: string } };
+    expect(uploaded.release.version).toBe("4.3.9-rem9");
+
+    const fallbackUpload = await fetch(`${ctx.server.apiUrl}/api/admin/releases/ProjectGraph_1.2.3_x64-setup.exe`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${admin.token}`,
+        "content-type": "application/octet-stream",
+      },
+      body: Buffer.from("fallback-installer"),
+    });
+    expect(fallbackUpload.status).toBe(200);
+
+    const invalidUpload = await fetch(
+      `${ctx.server.apiUrl}/api/admin/releases/ProjectGraph_9.9.9_x64-setup.exe?version=${encodeURIComponent("../bad")}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${admin.token}`,
+          "content-type": "application/octet-stream",
+        },
+        body: Buffer.from("invalid-version"),
+      },
+    );
+    expect(invalidUpload.status).toBe(400);
+
+    const info = (await (await fetch(`${ctx.server.apiUrl}/api/public/info`)).json()) as {
+      downloads: { name: string; version?: string }[];
+    };
+    expect(info.downloads.find((file) => file.name === "ProjectGraph_4.3.9-rem9_x64-setup.exe")?.version).toBe(
+      "4.3.9-rem9",
+    );
+    expect(info.downloads.find((file) => file.name === "ProjectGraph_1.2.3_x64-setup.exe")?.version).toBe("1.2.3");
+
+    const patchNotes = await adminFetch(ctx.server.apiUrl, "/api/admin/releases/ProjectGraph_1.2.3_x64-setup.exe", admin.token, {
+      method: "PATCH",
+      body: JSON.stringify({ notes: "only notes" }),
+    });
+    expect(patchNotes.status).toBe(200);
+    const metaAfterNotes = JSON.parse(fs.readFileSync(path.join(ctx.dataDir, "releases.json"), "utf8")) as {
+      name: string;
+      version?: string;
+    }[];
+    expect(metaAfterNotes.find((item) => item.name === "ProjectGraph_1.2.3_x64-setup.exe")).not.toHaveProperty(
+      "version",
+    );
+
+    const patchVersion = await adminFetch(
+      ctx.server.apiUrl,
+      "/api/admin/releases/ProjectGraph_1.2.3_x64-setup.exe",
+      admin.token,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ version: "2.0.0" }),
+      },
+    );
+    expect(patchVersion.status).toBe(200);
+    const patched = (await patchVersion.json()) as { release: { version?: string } };
+    expect(patched.release.version).toBe("2.0.0");
+
+    const clearVersion = await adminFetch(
+      ctx.server.apiUrl,
+      "/api/admin/releases/ProjectGraph_1.2.3_x64-setup.exe",
+      admin.token,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ version: null }),
+      },
+    );
+    expect(clearVersion.status).toBe(200);
+    const cleared = (await clearVersion.json()) as { release: { version?: string } };
+    expect(cleared.release.version).toBe("1.2.3");
+
+    const invalidPatch = await adminFetch(
+      ctx.server.apiUrl,
+      "/api/admin/releases/ProjectGraph_1.2.3_x64-setup.exe",
+      admin.token,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ version: "bad version" }),
+      },
+    );
+    expect(invalidPatch.status).toBe(400);
+    const emptyPatch = await adminFetch(
+      ctx.server.apiUrl,
+      "/api/admin/releases/ProjectGraph_1.2.3_x64-setup.exe",
+      admin.token,
+      {
+        method: "PATCH",
+        body: JSON.stringify({}),
+      },
+    );
+    expect(emptyPatch.status).toBe(400);
+
+    const removeVersioned = await adminFetch(
+      ctx.server.apiUrl,
+      "/api/admin/releases/ProjectGraph_4.3.9-rem9_x64-setup.exe",
+      admin.token,
+      { method: "DELETE" },
+    );
+    expect(removeVersioned.status).toBe(200);
+    const infoAfterDelete = (await (await fetch(`${ctx.server.apiUrl}/api/public/info`)).json()) as {
+      downloads: { name: string; available: boolean; version?: string }[];
+    };
+    expect(
+      infoAfterDelete.downloads.find((file) => file.name === "ProjectGraph_4.3.9-rem9_x64-setup.exe"),
+    ).toMatchObject({ available: false, version: "4.3.9-rem9" });
   });
 
   it("lets admin delete rooms and closes their websocket connections", async () => {

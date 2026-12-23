@@ -88,14 +88,16 @@ docker run -d --name pg-server -p 3000:3000 -p 3100:3100 \
 
 ```bash
 TOKEN="<管理员登录返回的 bearer token>"
-curl -X PUT "http://192.168.0.36:3000/api/admin/releases/ProjectGraph_1.0.0_x64-setup.exe?notes=修复了若干问题" \
+curl -X PUT "http://192.168.0.36:3000/api/admin/releases/ProjectGraph_1.0.0_x64-setup.exe?notes=修复了若干问题&version=1.0.0" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/octet-stream" \
   --data-binary @ProjectGraph_1.0.0_x64-setup.exe
 ```
 
-上传后首页与 `GET /api/public/info` 会列出下载链接 `GET /downloads/<filename>`，并展示版本记录与更新说明。
-上传新版本不会删除旧版本记录；在后台「删除安装包」只会移除安装包文件并保留版本记录和更新说明，方便普通用户查看历史更新内容。
+上传后 `GET /api/public/info` 会列出客户端下载记录（含 `version`）与下载链接 `GET /downloads/<filename>`；`GET /downloads` 是无需登录即可访问的公开客户端下载页，也展示版本记录与更新说明。
+`version` 参数可省略，服务端会尝试从文件名解析（如 `ProjectGraph_1.2.3_x64-setup.exe`）；显式填写的版本号优先，支持 `v` 前缀但会规范化存储为不带 `v`。同名重新上传未传 `version` 时会保留已有显式版本。
+可通过 `PATCH /api/admin/releases/<filename>` 更新 `notes` 与 `version`：省略 `version` 保持不变，`null` 或空字符串清除显式版本并回退文件名解析。
+上传新版本不会删除旧版本记录；在后台「删除安装包」只会移除安装包文件并保留版本记录（含版本号）和更新说明，方便普通用户查看历史更新内容。客户端版本号、文件名与 `version` 字段建议保持一致。
 
 ## 安全说明
 

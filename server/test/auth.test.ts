@@ -99,6 +99,41 @@ describe("account & cloud endpoints", () => {
     expect(bad.status).toBe(401);
   });
 
+  it("limits sign-in by client identity instead of one shared global bucket", async () => {
+    const limited = await startTestServer({ authRateLimitEnabled: true });
+    try {
+      const api = limited.server.apiUrl;
+      const email = "rate-client@example.com";
+      const password = "password12345";
+      const signIn = (deviceId: string, extraHeaders: Record<string, string> = {}) =>
+        fetch(`${api}/api/auth/sign-in/email`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-device-id": deviceId, ...extraHeaders },
+          body: JSON.stringify({ email, password }),
+        });
+
+      const signUp = await fetch(`${api}/api/auth/sign-up/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-device-id": "rate-device-one" },
+        body: JSON.stringify({ email, password, name: "Rate Client" }),
+      });
+      expect(signUp.ok).toBe(true);
+
+      for (let index = 0; index < 3; index++) {
+        const response = await signIn("rate-device-one", { "x-client-ip": `10.0.0.${index + 1}` });
+        expect(response.status).toBe(200);
+      }
+      const blocked = await signIn("rate-device-one", { "x-client-ip": "10.0.0.99" });
+      expect(blocked.status).toBe(429);
+      expect(blocked.headers.get("x-retry-after")).toBeTruthy();
+
+      const otherDevice = await signIn("rate-device-two", { "x-client-ip": "10.0.0.99" });
+      expect(otherDevice.status).toBe(200);
+    } finally {
+      await limited.cleanup();
+    }
+  });
+
   it("rejects invalid websocket auth and closes", async () => {
     const client = await TestWsClient.connect(ctx.server.collabUrl, "invalid-token");
     client.send({ type: "auth", token: "invalid-token" });

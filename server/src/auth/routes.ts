@@ -1,9 +1,31 @@
-import type { FastifyInstance } from "fastify";
+import crypto from "node:crypto";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
 import type { ServerConfig } from "../config";
 import { logger } from "../logger";
 import type { UserStore } from "../users/UserStore";
 import type { AuthInstance } from "./betterAuth";
+
+function trustedClientRateLimitKey(request: FastifyRequest): string {
+  const remote = request.ip || request.socket.remoteAddress || "unknown";
+  const rawDeviceId = request.headers["x-device-id"];
+  const deviceId = (Array.isArray(rawDeviceId) ? rawDeviceId[0] : rawDeviceId)?.trim();
+  if (deviceId && /^[A-Za-z0-9._:-]{8,128}$/.test(deviceId)) {
+    const digest = crypto.createHash("sha256").update(`${remote}|${deviceId}`).digest();
+    return `10.${digest[0]}.${digest[1]}.${digest[2]}`;
+  }
+  return remote;
+}
+
+function extractRequestEmail(body: string | undefined): string | undefined {
+  if (!body) return undefined;
+  try {
+    const parsed = JSON.parse(body) as { email?: unknown };
+    return typeof parsed.email === "string" ? parsed.email : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export function registerAuthRoutes(
   app: FastifyInstance,
@@ -18,6 +40,7 @@ export function registerAuthRoutes(
       const url = new URL(request.url, "http://" + (request.headers.host ?? "localhost"));
       const headers = new Headers(fromNodeHeaders(request.headers));
       headers.delete("content-length");
+      headers.set("x-client-ip", trustedClientRateLimitKey(request));
       let body: string | undefined;
       if (request.method !== "GET" && request.body !== undefined) {
         body = typeof request.body === "string" ? request.body : JSON.stringify(request.body);
@@ -47,9 +70,16 @@ export function registerAuthRoutes(
               : undefined
           : undefined;
       let parsedUser: { id?: string; email?: string; name?: string } | undefined;
+      let parsedError: { code?: string; message?: string } | undefined;
       if (text) {
         try {
-          parsedUser = (JSON.parse(text) as { user?: { id?: string; email?: string; name?: string } }).user;
+          const parsed = JSON.parse(text) as {
+            user?: { id?: string; email?: string; name?: string };
+            code?: string;
+            message?: string;
+          };
+          parsedUser = parsed.user;
+          if (!response.ok) parsedError = { code: parsed.code, message: parsed.message };
         } catch {
           // 响应不是 JSON 时跳过用户信息解析
         }
@@ -58,7 +88,12 @@ export function registerAuthRoutes(
         if (response.ok) {
           logger.info("auth", `${authAction}成功`, { userId: parsedUser?.id, email: parsedUser?.email });
         } else {
-          logger.warn("auth", `${authAction}失败`, { status: response.status });
+          logger.warn("auth", `${authAction}失败`, {
+            status: response.status,
+            email: extractRequestEmail(body),
+            code: parsedError?.code,
+            message: parsedError?.message,
+          });
         }
       }
       if (

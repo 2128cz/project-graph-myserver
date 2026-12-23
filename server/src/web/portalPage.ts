@@ -322,6 +322,14 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     try { return new Date(ms).toLocaleString(); } catch (e) { return String(ms); }
   }
   function token() { return localStorage.getItem(TOKEN_KEY) || ""; }
+  function deviceId() {
+    var key = "pg_portal_device_id";
+    var existing = localStorage.getItem(key);
+    if (existing) return existing;
+    var created = "portal-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+    localStorage.setItem(key, created);
+    return created;
+  }
   function setText(id, text) {
     var el = document.getElementById(id);
     if (el) el.textContent = text;
@@ -738,7 +746,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   async function requestSignIn(email, password) {
     var response = await fetch("/api/auth/sign-in/email", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-device-id": deviceId() },
       body: JSON.stringify({ email: email, password: password })
     });
     var text = await response.text();
@@ -804,7 +812,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     try {
       var response = await fetch("/api/auth/sign-up/email", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-device-id": deviceId() },
         body: JSON.stringify({ name: name, email: email, password: password })
       });
       var text = await response.text();

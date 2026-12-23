@@ -23,6 +23,7 @@ export interface ServerConfig {
   publicCollabUrl: string | null;
   publicApiPort: number;
   publicCollabPort: number;
+  authRateLimitEnabled?: boolean;
 }
 
 const DEFAULT_CLIENT_ORIGINS = [
@@ -95,5 +96,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     publicCollabUrl: normalizeOptionalUrl(env.PUBLIC_COLLAB_URL),
     publicApiPort: intFromEnv(env.PUBLIC_API_PORT, apiPort),
     publicCollabPort: intFromEnv(env.PUBLIC_COLLAB_PORT, collabPort),
+    authRateLimitEnabled:
+      env.AUTH_RATE_LIMIT === undefined
+        ? process.env.NODE_ENV === "production"
+        : env.AUTH_RATE_LIMIT !== "false" && env.AUTH_RATE_LIMIT !== "0",
   };
 }

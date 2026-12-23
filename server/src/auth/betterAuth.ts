@@ -18,6 +18,14 @@ export function createAuth(config: ServerConfig) {
     baseURL: config.authBaseUrl,
     trustedOrigins: config.trustedOrigins,
     emailAndPassword: { enabled: true },
+    advanced: {
+      ipAddress: {
+        ipAddressHeaders: ["x-client-ip"],
+      },
+    },
+    rateLimit: {
+      enabled: config.authRateLimitEnabled ?? process.env.NODE_ENV === "production",
+    },
     plugins: [bearer()],
   });
   return { auth, db };

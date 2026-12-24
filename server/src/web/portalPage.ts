@@ -300,6 +300,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       '<a class="github-link" href="https://github.com/2128cz/project-graph-myserver" target="_blank" rel="noopener noreferrer" title="服务器端 GitHub 仓库" aria-label="服务器端 GitHub 仓库">' + GITHUB_ICON_SVG + '<span>服务器</span></a>' +
     '</div>';
   var adminStatsRefreshing = false;
+  var publicDownloadsOnly = location.pathname.replace(/\\/+$/, "") === "/downloads";
   var initialRoute = location.pathname === "/admin" ? "admin" : location.pathname === "/register" ? "register" : "portal";
   var state = {
     me: null,
@@ -310,7 +311,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     serverInfo: null,
     view: "auth",
     authMode: initialRoute === "register" ? "register" : "login",
-    portalTab: "mine",
+    portalTab: publicDownloadsOnly ? "downloads" : "mine",
     rooms: [],
     publicRooms: [],
     admin: { stats: null, rooms: [], users: [], releases: [], tab: "overview", loaded: false }
@@ -369,7 +370,7 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
       headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(options.body);
     }
-    var response = await fetch(path, Object.assign({}, options, { headers: headers }));
+    var response = await fetch(path, Object.assign({ cache: "no-store" }, options, { headers: headers }));
     var text = await response.text();
     var body = null;
     try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
@@ -462,12 +463,16 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     var latestHtml = "";
     if (latest) {
       var latestNotes = typeof latest.notes === "string" ? latest.notes.trim() : "";
+      var latestVersion = typeof latest.version === "string" ? latest.version.trim() : "";
+      var latestVersionBadge = latestVersion ? '<span class="pill">v' + esc(latestVersion) + "</span>" : "";
       var latestUrl = "/downloads/" + encodeURIComponent(latest.name);
       latestHtml =
         '<div class="download-latest">' +
-          '<div class="download-latest-head"><span class="pill ok">最新版本</span></div>' +
+          '<div class="download-latest-head"><span class="pill ok">最新版本</span> ' + latestVersionBadge + "</div>" +
           '<div class="download-latest-title"><a class="dl-link" href="' + latestUrl + '">' + esc(latest.name) + "</a></div>" +
-          '<div class="download-latest-meta">' + formatSize(latest.size) + " · " + formatTime(latest.updatedAt) + "</div>" +
+          '<div class="download-latest-meta">' +
+            (latestVersion ? "版本 v" + esc(latestVersion) + " · " : "") +
+            formatSize(latest.size) + " · " + formatTime(latest.updatedAt) + "</div>" +
           '<div class="download-latest-actions"><a class="btn primary" href="' + latestUrl + '">下载最新版本</a></div>' +
           (latestNotes
             ? '<div class="release-notes"><strong>版本介绍</strong>' + esc(latestNotes) + "</div>"
@@ -484,13 +489,15 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         history.map(function (file) {
           var available = file.available !== false;
           var notes = typeof file.notes === "string" ? file.notes.trim() : "";
+          var version = typeof file.version === "string" ? file.version.trim() : "";
+          var versionText = version ? "版本 v" + esc(version) + " · " : "";
           var badge = available ? "" : '<span class="pill warn">安装包已删除</span>';
           var title = available
             ? '<a class="dl-link" href="/downloads/' + encodeURIComponent(file.name) + '">' + esc(file.name) + "</a>"
             : '<span class="release-unavailable">' + esc(file.name) + "</span>";
           var meta = available
-            ? formatSize(file.size) + " · " + formatTime(file.updatedAt)
-            : "仅保留版本记录 · " + formatTime(file.removedAt || file.updatedAt);
+            ? versionText + formatSize(file.size) + " · " + formatTime(file.updatedAt)
+            : versionText + "仅保留版本记录 · " + formatTime(file.removedAt || file.updatedAt);
           var notesHtml = notes
             ? '<div class="release-notes"><strong>版本介绍</strong>' + esc(notes) + "</div>"
             : "";
@@ -513,18 +520,42 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         " · 更新于 " + formatTime(room.updatedAt) + "</div></div>";
     }).join("");
   }
-  async function loadPublic() {
+  async function loadPublicInfo() {
     try {
-      var info = await fetch("/api/public/info").then(function (r) { return r.json(); });
+      var info = await fetch("/api/public/info", { cache: "no-store" }).then(function (r) { return r.json(); });
       renderPublicInfo(info);
     } catch (error) {
       document.getElementById("downloads").textContent = "加载失败：" + String(error);
     }
+  }
+  async function loadPublicRooms() {
     try {
-      var data = await fetch("/api/public/rooms").then(function (r) { return r.json(); });
+      var data = await fetch("/api/public/rooms", { cache: "no-store" }).then(function (r) { return r.json(); });
       renderPublicRooms(data.rooms || []);
     } catch (error) {
       document.getElementById("rooms").textContent = "加载失败：" + String(error);
+    }
+  }
+  async function loadPublic() {
+    await Promise.all([loadPublicInfo(), loadPublicRooms()]);
+  }
+  async function refreshPortalTab(tab) {
+    if (tab === "downloads") {
+      await loadPublicInfo();
+      return;
+    }
+    if (tab === "public") {
+      await loadPublicRooms();
+      return;
+    }
+    if (tab === "mine" && state.me) {
+      showError("");
+      try {
+        await refreshUser();
+      } catch (error) {
+        if (error.status === 401) { handleAuthExpired(); return; }
+        showError(error.message || String(error));
+      }
     }
   }
   function renderRooms() {
@@ -655,7 +686,8 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   function updateSidebar() {
     var isAuth = state.view === "auth";
     var isAdminView = state.view === "admin";
-    document.getElementById("sidebar").classList.toggle("hidden", isAuth);
+    var hideSidebar = isAuth || (publicDownloadsOnly && !state.me);
+    document.getElementById("sidebar").classList.toggle("hidden", hideSidebar);
     document.getElementById("portalNavTitle").classList.toggle("hidden", isAdminView);
     document.querySelectorAll("[data-portal-tab]").forEach(function (button) {
       button.classList.toggle("hidden", isAdminView);
@@ -711,6 +743,12 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     setView("portal");
     renderTopActions();
     switchPortalTab(state.portalTab);
+  }
+  function showPublicDownloads() {
+    closeSettings();
+    setView("portal");
+    renderTopActions();
+    switchPortalTab("downloads");
   }
   function showAdminView() {
     closeSettings();
@@ -770,6 +808,10 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
     return nextToken;
   }
   function enterAfterAuth() {
+    if (publicDownloadsOnly || location.pathname === "/downloads") {
+      publicDownloadsOnly = false;
+      history.replaceState(null, "", "/");
+    }
     if (initialRoute === "admin") {
       if (state.isAdmin) {
         initialRoute = "admin";
@@ -882,6 +924,41 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         state.isAdmin = false;
         state.isSuperAdmin = false;
         showAuth("login");
+        flash("登录已过期，请重新登录。", true);
+        return;
+      }
+      if (error.status === 403) {
+        state.isAdmin = false;
+        state.isSuperAdmin = false;
+        if (location.pathname === "/admin") history.replaceState(null, "", "/");
+        showPortal();
+        flash("当前账号没有管理员权限，已进入我的画布。", true);
+        return;
+      }
+      showAdminError(error.message || String(error));
+    }
+  }
+  async function loadAdminTab(tab) {
+    if (!state.isAdmin) return;
+    showAdminError("");
+    try {
+      if (tab === "rooms") {
+        var roomsData = await api("/api/admin/rooms");
+        state.admin.rooms = roomsData.rooms || [];
+      } else if (tab === "users") {
+        var usersData = await api("/api/admin/users");
+        state.admin.users = usersData.users || [];
+      } else if (tab === "releases") {
+        var releasesData = await api("/api/admin/releases");
+        state.admin.releases = releasesData.releases || [];
+      } else {
+        state.admin.stats = await api("/api/admin/stats");
+      }
+      state.admin.loaded = true;
+      if (state.view === "admin" && state.admin.tab === tab) renderAdmin();
+    } catch (error) {
+      if (error.status === 401) {
+        handleAuthExpired();
         flash("登录已过期，请重新登录。", true);
         return;
       }
@@ -1018,15 +1095,19 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   function renderAdminReleases() {
     var html = '<div class="card" style="margin-bottom:12px"><strong>上传安装包</strong><br /><br />' +
       '<div><input id="releaseFile" type="file" /></div>' +
+      '<div class="field" style="margin-top:10px"><label>版本号</label>' +
+      '<input id="releaseVersion" type="text" maxlength="65" placeholder="例如 4.3.8 或 4.3.8-rem8，留空则尝试从文件名识别" /></div>' +
       '<div class="field" style="margin-top:10px"><label>更新说明（给普通用户阅读）</label>' +
       '<textarea id="releaseNotes" maxlength="4000" placeholder="用通俗的话说明这次更新带来了什么，例如：新增桌面端 MCP 工具支持；修复打开失效最近文件时提示异常的问题。"></textarea></div>' +
       '<button id="uploadReleaseBtn" class="primary" type="button">上传</button>' +
-      '<div class="muted" style="margin-top:6px">上传新版本不会清除旧版本记录；旧安装包可点击「删除安装包」释放空间，版本记录和更新说明会继续保留在下载页面。建议文件名包含版本号，如 ProjectGraph_1.2.3_x64-setup.exe</div></div>';
-    html += '<div class="card"><div class="table-wrap"><table><thead><tr><th>版本文件</th><th>状态</th><th>更新说明</th><th>时间</th><th>操作</th></tr></thead><tbody>';
-    if (state.admin.releases.length === 0) html += '<tr><td colspan="5" class="muted">暂无安装包</td></tr>';
+      '<div class="muted" style="margin-top:6px">上传新版本不会清除旧版本记录；旧安装包可点击「删除安装包」释放空间，版本记录和更新说明会继续保留在下载页面。显式填写的版本号优先于文件名识别结果，建议文件名也包含版本号，如 ProjectGraph_1.2.3_x64-setup.exe</div></div>';
+    html += '<div class="card"><div class="table-wrap"><table><thead><tr><th>版本文件</th><th>版本</th><th>状态</th><th>更新说明</th><th>时间</th><th>操作</th></tr></thead><tbody>';
+    if (state.admin.releases.length === 0) html += '<tr><td colspan="6" class="muted">暂无安装包</td></tr>';
     state.admin.releases.forEach(function (release) {
       var available = release.available !== false;
       var notes = typeof release.notes === "string" ? release.notes.trim() : "";
+      var version = typeof release.version === "string" ? release.version.trim() : "";
+      var versionHtml = version ? '<span class="pill">v' + esc(version) + "</span>" : '<span class="muted">未设置</span>';
       var notesHtml = notes ? '<div class="release-notes">' + esc(notes) + "</div>" : '<span class="muted">暂无说明</span>';
       var statusHtml = available ? '<span class="pill ok">可下载</span>' : '<span class="pill warn">安装包已删除</span>';
       var timeHtml = formatTime(release.updatedAt);
@@ -1036,13 +1117,14 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         actions += '<a href="/downloads/' + encodeURIComponent(release.name) + '" target="_blank" rel="noopener"><button class="small" type="button">下载</button></a>' +
           '<button class="small" data-action="copy-link" data-name="' + esc(release.name) + '">复制链接</button>';
       }
+      actions += '<button class="small" data-action="edit-release-version" data-name="' + esc(release.name) + '">编辑版本</button>';
       actions += '<button class="small" data-action="edit-release-notes" data-name="' + esc(release.name) + '">编辑说明</button>';
       if (available) {
         actions += '<button class="small danger" data-action="delete-release" data-name="' + esc(release.name) + '">删除安装包</button>';
       }
       actions += '<button class="small danger" data-action="delete-release-record" data-name="' + esc(release.name) + '">删除记录</button>';
       html += "<tr><td><strong>" + esc(release.name) + '</strong><br /><span class="muted">' + formatSize(release.size) + "</span></td>" +
-        "<td>" + statusHtml + "</td><td>" + notesHtml + "</td><td>" + timeHtml + '</td><td><div class="actions" style="margin-top:0">' + actions + "</div></td></tr>";
+        "<td>" + versionHtml + "</td><td>" + statusHtml + "</td><td>" + notesHtml + "</td><td>" + timeHtml + '</td><td><div class="actions" style="margin-top:0">' + actions + "</div></td></tr>";
     });
     html += "</tbody></table></div></div>";
     document.getElementById("adminContent").innerHTML = html;
@@ -1053,13 +1135,18 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         if (!input.files || input.files.length === 0) { alert("请选择文件"); return; }
         var notesInput = document.getElementById("releaseNotes");
         var notes = notesInput ? notesInput.value.trim() : "";
+        var versionInput = document.getElementById("releaseVersion");
+        var version = versionInput ? versionInput.value.trim() : "";
         var file = input.files[0];
         uploadBtn.disabled = true;
         uploadBtn.textContent = "上传中...";
         showAdminError("");
         try {
           var url = "/api/admin/releases/" + encodeURIComponent(file.name);
-          if (notes) url += "?notes=" + encodeURIComponent(notes);
+          var params = [];
+          if (notes) params.push("notes=" + encodeURIComponent(notes));
+          if (version) params.push("version=" + encodeURIComponent(version));
+          if (params.length > 0) url += "?" + params.join("&");
           await api(url, {
             method: "PUT",
             headers: { "Content-Type": "application/octet-stream" },
@@ -1166,6 +1253,15 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
         var link = location.origin + "/downloads/" + encodeURIComponent(name);
         if (navigator.clipboard) await navigator.clipboard.writeText(link);
         alert("已复制下载链接：\\n" + link);
+      } else if (action === "edit-release-version") {
+        var versionReleaseName = target.getAttribute("data-name");
+        var versionRelease = state.admin.releases.find(function (item) { return item.name === versionReleaseName; });
+        var currentVersion = versionRelease && versionRelease.version ? versionRelease.version : "";
+        var nextVersion = prompt("输入版本号（留空清除显式版本，尝试从文件名识别）：", currentVersion);
+        if (nextVersion === null) return;
+        var trimmedVersion = nextVersion.trim();
+        await api("/api/admin/releases/" + encodeURIComponent(versionReleaseName), { method: "PATCH", body: { version: trimmedVersion || null } });
+        await loadAdminAll();
       } else if (action === "edit-release-notes") {
         var releaseName = target.getAttribute("data-name");
         var existingRelease = state.admin.releases.find(function (item) { return item.name === releaseName; });
@@ -1259,17 +1355,18 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   });
   document.querySelectorAll("[data-portal-tab]").forEach(function (button) {
     button.addEventListener("click", function () {
-      switchPortalTab(button.getAttribute("data-portal-tab"));
+      var tab = button.getAttribute("data-portal-tab");
+      switchPortalTab(tab);
+      void refreshPortalTab(tab);
     });
   });
   document.querySelectorAll("[data-admin-tab]").forEach(function (button) {
     button.addEventListener("click", function () {
-      state.admin.tab = button.getAttribute("data-admin-tab");
-      if (!state.admin.loaded) loadAdminAll();
-      else {
-        renderAdmin();
-        if (state.admin.tab === "overview") refreshAdminStatsSilently();
-      }
+      var tab = button.getAttribute("data-admin-tab");
+      state.admin.tab = tab;
+      updateSidebar();
+      document.getElementById("adminContent").innerHTML = '<div class="card muted">加载中...</div>';
+      void loadAdminTab(tab);
     });
   });
   document.getElementById("refreshBtn").addEventListener("click", async function () {
@@ -1302,7 +1399,9 @@ export const PORTAL_PAGE_HTML = `<!doctype html>
   (async function init() {
     renderTopActions();
     await loadPublic();
-    if (token()) {
+    if (publicDownloadsOnly && !token()) {
+      showPublicDownloads();
+    } else if (token()) {
       try {
         await refreshUser();
         enterAfterAuth();

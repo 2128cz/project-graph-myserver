@@ -50,12 +50,27 @@ describe("user portal, canvas management and server backups", () => {
     const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] || "";
     expect(script).not.toBe("");
     expect(() => new Function(script)).not.toThrow();
+    expect(script).toContain("refreshPortalTab");
+    expect(script).toContain("loadAdminTab");
+    expect(script).toContain('cache: "no-store"');
     expect(html).toContain("/admin");
     expect(html).toContain("/register");
     expect(html).toContain("https://github.com/2128cz/project-graph");
     expect(html).toContain("https://github.com/2128cz/project-graph-myserver");
     expect(html).toContain("github-link");
     expect(html).toContain("github-icon");
+  });
+
+  it("serves a public downloads page without requiring login", async () => {
+    const page = await fetch(`${ctx.server.apiUrl}/downloads`);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("publicDownloadsOnly");
+    expect(html).toContain("showPublicDownloads");
+    expect(html).toContain("客户端下载");
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] || "";
+    expect(script).not.toBe("");
+    expect(() => new Function(script)).not.toThrow();
   });
 
   it("serves the same unified auth shell for admin and register routes", async () => {

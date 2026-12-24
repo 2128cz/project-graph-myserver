@@ -52,6 +52,10 @@ describe("user portal, canvas management and server backups", () => {
     expect(() => new Function(script)).not.toThrow();
     expect(html).toContain("/admin");
     expect(html).toContain("/register");
+    expect(html).toContain("https://github.com/2128cz/project-graph");
+    expect(html).toContain("https://github.com/2128cz/project-graph-myserver");
+    expect(html).toContain("github-link");
+    expect(html).toContain("github-icon");
   });
 
   it("serves the same unified auth shell for admin and register routes", async () => {

@@ -236,6 +236,7 @@ function mergeOrderWithReference(
 function cascadeRemoveObjects(
   objects: Record<string, unknown>,
   initialIds: string[],
+  revertibleIds: Set<string>,
   inverseChanges: ObjectChange[],
   cascaded: string[],
 ): Set<string> {
@@ -250,12 +251,16 @@ function cascadeRemoveObjects(
     inverseChanges.push({ kind: "remove", uuid, before });
     for (const [refId, refObject] of Object.entries(objects)) {
       if (removed.has(refId)) continue;
+      // 本次操作记录了字段回滚的对象（例如更新后的孪生关系），
+      // 它对新增对象的引用会由反向补丁移除，不能整对象级联删除。
+      if (revertibleIds.has(refId)) continue;
       if (!isPlainObject(refObject) || !containsRef(refObject, uuid)) continue;
       if (refObject._ === "Section" && Array.isArray(refObject.children)) continue;
       pending.push(refId);
     }
   }
   for (const [sectionId, section] of Object.entries(objects)) {
+    if (revertibleIds.has(sectionId)) continue;
     if (!isPlainObject(section) || section._ !== "Section" || !Array.isArray(section.children)) continue;
     const nextChildren = section.children.filter((child) => !(isRefValue(child) && removed.has(child.$u)));
     if (nextChildren.length === section.children.length) continue;
@@ -284,7 +289,10 @@ export function applyUndoOperation(
   const restoredIds = new Set<string>();
 
   const addedIds = op.changes.filter((change) => change.kind === "add").map((change) => change.uuid);
-  cascadeRemoveObjects(objects, addedIds, inverseChanges, cascaded);
+  const revertibleIds = new Set(
+    op.changes.filter((change) => change.kind !== "add").map((change) => change.uuid),
+  );
+  cascadeRemoveObjects(objects, addedIds, revertibleIds, inverseChanges, cascaded);
 
   for (const change of op.changes) {
     if (change.kind === "update") {
@@ -366,7 +374,7 @@ export function applyRedoOperation(
         skipped.push({ uuid: change.uuid, reason: "对象已不存在" });
         continue;
       }
-      const result = applyReverseLeafPatch(current, change.after, change.before, change.uuid, skipped);
+      const result = applyReverseLeafPatch(current, change.before, change.after, change.uuid, skipped);
       if (result.changed) {
         changes.push({
           kind: "update",
